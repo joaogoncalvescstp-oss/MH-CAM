@@ -62,6 +62,16 @@ body {
     white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
 .header-sub b { color: var(--gold); font-weight: 700; }
+.header-right { display: flex; flex-direction: column; align-items: flex-end; gap: 5px; flex-shrink: 0; }
+.ver-badge {
+    display: flex; align-items: center; gap: 5px;
+    background: rgba(241,180,52,0.16); border: 1px solid var(--gold); border-radius: 14px;
+    color: var(--gold); font-size: 12px; font-weight: 800; letter-spacing: 0.4px;
+    padding: 3px 10px 3px 7px; cursor: pointer; font-variant-numeric: tabular-nums;
+    box-shadow: 0 0 12px rgba(241,180,52,0.25);
+}
+.ver-badge .ver-emoji { font-size: 16px; line-height: 1; }
+.ver-badge:active { background: var(--gold); color: var(--big-rivers-blue); }
 .header-progress {
     font-size: 13px; opacity: 0.65; font-variant-numeric: tabular-nums; font-weight: 500;
 }
@@ -448,7 +458,10 @@ input[type=file] { display: none; }
     <div class="header-title">MH Capture</div>
     <div class="header-sub" id="headerSub">No structure</div>
   </div>
-  <span class="header-progress" id="progress"></span>
+  <div class="header-right">
+    <button class="ver-badge" id="verBadge" onclick="showVersion()" aria-label="App version"></button>
+    <span class="header-progress" id="progress"></span>
+  </div>
 </div>
 
 <!-- THUMBNAIL STRIP -->
@@ -612,6 +625,18 @@ input[type=file] { display: none; }
    Positive = East, Negative = West.
 ───────────────────────────────────────────────────────────────────────────── */
 const DECLINATION = -5.35;
+
+/* ── VERSION BADGE ─────────────────────────────────────────────────────────
+   Bump APP_VERSION on every push. Each version shows its own sci-fi emoji,
+   so a glance at the top-right corner tells you the new build is live.     */
+const APP_VERSION = "1.4";
+const APP_BUILD   = "2026-12-18 23:35";
+const VERSION_EMOJI = ["🚀","🛸","👽","🤖","🪐","👾","🛰️","☄️","🌌","🔭","🧑‍🚀","🌠"];
+function versionEmoji() {
+  const [maj, min] = APP_VERSION.split(".").map(Number);
+  return VERSION_EMOJI[((maj || 0) * 10 + (min || 0)) % VERSION_EMOJI.length];
+}
+function showVersion() { toast(`${versionEmoji()} MH Capture v${APP_VERSION} · built ${APP_BUILD}`); }
 
 const SIZES = [4,6,8,10,12,15,18,21,24,27,30,33,36,42,48,54,60,66,72,78,84,90,96,102,108];
 const MATERIALS = [
@@ -1795,6 +1820,7 @@ function requestCompassPermission() {
 
 /* ═══════════════ INIT ═══════════════ */
 (async function init() {
+  $("verBadge").innerHTML = `<span class="ver-emoji">${versionEmoji()}</span>v${APP_VERSION}`;
   $("camLogo").src = $("headerLogo").src;
   $("sheetLogo").src = $("headerLogo").src;
   initRuler();
