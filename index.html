@@ -728,8 +728,8 @@ const DECLINATION = -5.35;
 /* ── VERSION BADGE ─────────────────────────────────────────────────────────
    Bump APP_VERSION on every push. Each version shows its own sci-fi emoji,
    so a glance at the top-right corner tells you the new build is live.     */
-const APP_VERSION = "2.3";
-const APP_BUILD   = "2026-12-19 13:10";
+const APP_VERSION = "2.4";
+const APP_BUILD   = "2026-12-19 13:00";
 const VERSION_EMOJI = ["🚀","🛸","👽","🤖","🪐","👾","🛰️","☄️","🌌","🔭","🧑‍🚀","🌠"];
 function versionEmoji() {
   const [maj, min] = APP_VERSION.split(".").map(Number);
@@ -1047,6 +1047,10 @@ function pipeCardHTML(i) {
             <div class="derived" id="pInvRO${i}" style="font-size:14px;padding-top:10px">${invReadOnly(p)}</div>
           </div>
           <div class="field full">
+            <label for="pOther${i}">${p.flow === "OUT" ? "Goes TO structure" : p.flow === "IN" ? "Comes FROM structure" : "From / to structure"}</label>
+            <input id="pOther${i}" class="mono" autocomplete="off" autocapitalize="characters" placeholder="${(() => { const c = pipeConn(i); return c.src === "design" && c.other ? esc(c.other) + " (design)" : "e.g. 305"; })()}" value="${esc(p.otherEnd || "")}">
+          </div>
+          <div class="field full">
             <label for="pNote${i}">Pipe notes</label>
             <input id="pNote${i}" autocomplete="off" placeholder="Condition, drop, lined…" value="${esc(p.note)}">
           </div>
@@ -1072,7 +1076,8 @@ function wirePipeCard(i) {
     p.size = v; save(); if (linkedRecord()) refreshCards();
   });
   $(`pMat${i}`).addEventListener("change", e => { p.mat = e.target.value; save(); if (linkedRecord()) refreshCards(); });
-  $(`pFlow${i}`).addEventListener("change", e => { p.flow = e.target.value; save(); });
+  $(`pFlow${i}`).addEventListener("change", e => { p.flow = e.target.value; save(); refreshCards(); });
+  $(`pOther${i}`).addEventListener("input", e => { p.otherEnd = e.target.value.trim().toUpperCase(); save(); });
   $(`pNote${i}`).addEventListener("input", e => { p.note = e.target.value; save(); });
 }
 
@@ -1648,7 +1653,7 @@ function csvCell(v) {
   return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
 }
 function buildCSV() {
-  const head = ["Structure","Item","Direction_deg","Direction","Size_in","Material","Flow",
+  const head = ["Structure","Item","Direction_deg","Direction","Size_in","Material","Flow","From_To","Other_Structure","Other_Structure_Source",
                 "AsBuilt_Rim_Elev_ft","AsBuilt_Invert_Depth_ft","AsBuilt_Invert_Elev_ft","Entered_As","Photos","Notes","Crew","Date",
                 "Photo_Est_in","Photo_Est_Nominal_in","Photo_Est_Confidence_pct",
                 "Design_Structure","Design_Pipe","Design_Rim_Elev_ft","Design_Size_in","Design_Material","Design_Invert_Elev_ft","Design_Invert_Depth_ft",
@@ -1663,7 +1668,7 @@ function buildCSV() {
   const rimDiff = st && S.rim != null && st.rim != null ? (dOK ? (S.rim - st.rim).toFixed(2) : "CHECK DATUM") : "";
   const entered = o => o.src === "depth" ? "Depth" : o.src === "elev" ? "Elevation" : "";
   // Rim row — part of the as-built record
-  rows.push([base.struct, "Rim", "", "", "", "", "", base.rim, "", "", S.rim != null ? "Elevation" : "",
+  rows.push([base.struct, "Rim", "", "", "", "", "", "", "", "", base.rim, "", "", S.rim != null ? "Elevation" : "",
     shots.filter(s => S.photos[s.key]).map(fileName).join(" | "), S.notes, base.crew, base.date, "", "", "",
     st ? st.name : "", "", dRim, "", "", "", "", rimDiff, "", "", "", ""]);
   S.pipes.forEach((p, i) => {
@@ -1671,7 +1676,7 @@ function buildCSV() {
     const e = S.measure && estimatePipe(i);
     const c = st && checkPipe(i, pairs), d = st ? designRow(i, pairs) : null;
     rows.push([base.struct, `Pipe ${i + 1}`, p.dir != null ? Math.round(p.dir) : "", p.dir != null ? card16(p.dir) : "",
-      p.size, p.mat, p.flow, base.rim, f2(p.depth), f2(p.elev), entered(p), files, p.note, base.crew, base.date,
+      p.size, p.mat, p.flow, ...(() => { const c = pipeConn(i, pairs); return [c.txt, c.other, c.other ? c.src : ""]; })(), base.rim, f2(p.depth), f2(p.elev), entered(p), files, p.note, base.crew, base.date,
       ...(e ? [e.inches.toFixed(1), e.nom, e.conf] : ["", "", ""]),
       st ? st.name : "", c ? c.r.name : "", dRim, c && c.r.dia != null ? c.r.dia : "", c ? (c.r.mat || c.r.matRaw || "") : "",
       d && d.elev != null ? f2(d.elev) : "", d && d.depth != null ? f2(d.depth) : "",
@@ -1680,7 +1685,7 @@ function buildCSV() {
   });
   const b = S.bottom, db = st ? designRow("bottom") : null;
   if (b.src != null || (db && db.elev != null)) {
-    rows.push([base.struct, "Sump", "", "", "", "", "", base.rim, f2(b.depth), f2(b.elev), entered(b), "", "", base.crew, base.date, "", "", "",
+    rows.push([base.struct, "Sump", "", "", "", "", "", "", "", "", base.rim, f2(b.depth), f2(b.elev), entered(b), "", "", base.crew, base.date, "", "", "",
       st ? st.name : "", "", dRim, "", "", db && db.elev != null ? f2(db.elev) : "", db && db.depth != null ? f2(db.depth) : "",
       "", dOK ? dif(b.elev, db && db.elev) : "", dif(b.depth, db && db.depth), "", ""]);
   }
@@ -3246,6 +3251,102 @@ function wizPanelHTML() {
   html += `<div class="m-row" style="margin-top:8px">${st ? btn("Use design for all matched", "wizUseAllDesign()") : btn("🗺 Link design on map", "closeMeasure();openMap()")} ${btn("✓ Done", "wizExit()", "background:#34c759")}</div>`;
   return html;
 }
+/* ── pipe corridors: two dashed lines projected from the ellipse along the pipe
+   direction to the photo edge (width = pipe diameter), right-angle marks at the
+   ellipse, and FROM / TO structure written along the pipe.
+   Direction: the pipe's bearing (field or photo) turned onto the photo using
+   north; without north, square off the ellipse's long axis, away from the centre. */
+function pipeConn(i, pairs) {
+  const p = S.pipes[i], pr = linkedRecord() ? (pairs || pairPipes())[i] : null;
+  const out = p.flow === "OUT" ? true : p.flow === "IN" ? false : pr ? pr.r.out : null;
+  let other = (p.otherEnd || "").trim(), src = "field";
+  if (!other && pr) {
+    other = /open end/i.test(pr.r.other) ? "open end" : String(pr.r.other).replace(/\s*\(not in file\)\s*$/, "");
+    src = "design";
+  }
+  const txt = out === true ? `TO ${other || "?"}` : out === false ? `FROM ${other || "?"}` : other;
+  return { out, other, src, txt };
+}
+function pipeAxisDir(i) {
+  const o = S.measure && S.measure.pipes[i], e = pipeEllipse(o); if (!e) return null;
+  const n = S.measure.north, nA = northImgAngle(), p = S.pipes[i];
+  if (nA != null && p.dir != null) {
+    const t = (p.dir + nA) * Math.PI / 180; return { e, u: [Math.sin(t), -Math.cos(t)] };
+  }
+  const c = n ? n.center : [MZ ? MZ.w / 2 : 0, MZ ? MZ.h / 2 : 0];
+  const [A, B] = longAxisEnds(o), ax = [B[0] - A[0], B[1] - A[1]], L = Math.hypot(ax[0], ax[1]) || 1;
+  let u = [-ax[1] / L, ax[0] / L];
+  if ((e.cx - c[0]) * u[0] + (e.cy - c[1]) * u[1] < 0) u = [-u[0], -u[1]];
+  return { e, u };
+}
+function rayExit(P, u, W, H) {      // distance along u from P to the photo edge (0 if P is outside)
+  if (P[0] < 0 || P[1] < 0 || P[0] > W || P[1] > H) return 0;
+  let t = Infinity;
+  if (u[0] > 1e-9) t = Math.min(t, (W - P[0]) / u[0]); if (u[0] < -1e-9) t = Math.min(t, -P[0] / u[0]);
+  if (u[1] > 1e-9) t = Math.min(t, (H - P[1]) / u[1]); if (u[1] < -1e-9) t = Math.min(t, -P[1] / u[1]);
+  return Number.isFinite(t) ? t : 0;
+}
+function drawPipeCorridors(ctx, toS, k, W, H, imgW, imgH) {
+  if (!S.measure) return;
+  const pairs = linkedRecord() ? pairPipes() : [];
+  S.pipes.forEach((p, i) => {
+    const o = S.measure.pipes[i]; if (!(o && o.a && o.b)) return;
+    const d = pipeAxisDir(i); if (!d) return;
+    const { e, u } = d, nrm = [-u[1], u[0]];
+    const D = pxDist(...longAxisEnds(o)), col = PIPE_COLORS[i % PIPE_COLORS.length];
+    const sides = [1, -1].map(s => [e.cx + nrm[0] * s * D / 2, e.cy + nrm[1] * s * D / 2]);
+    ctx.save();
+    ctx.lineCap = "round";
+    for (const P of sides) {
+      const L = Math.max(rayExit(P, u, imgW, imgH), 0); if (L < 2) continue;
+      const A = toS(P), B = toS([P[0] + u[0] * L, P[1] + u[1] * L]);
+      ctx.setLineDash([14 * k, 9 * k]);
+      ctx.strokeStyle = "rgba(0,0,0,0.55)"; ctx.lineWidth = 5 * k; ctx.beginPath(); ctx.moveTo(A[0], A[1]); ctx.lineTo(B[0], B[1]); ctx.stroke();
+      ctx.strokeStyle = col; ctx.lineWidth = 2.6 * k; ctx.stroke();
+      // right-angle mark where the line leaves the ellipse
+      ctx.setLineDash([]);
+      const s = 12, inward = [e.cx - P[0], e.cy - P[1]], il = Math.hypot(...inward) || 1, v = [inward[0] / il, inward[1] / il];
+      const sc = s * k, Q = toS(P), U = [u[0] * sc, u[1] * sc], V = [v[0] * sc, v[1] * sc];
+      ctx.strokeStyle = col; ctx.lineWidth = 2.4 * k;
+      ctx.beginPath(); ctx.moveTo(Q[0] + U[0], Q[1] + U[1]); ctx.lineTo(Q[0] + U[0] + V[0], Q[1] + U[1] + V[1]); ctx.lineTo(Q[0] + V[0], Q[1] + V[1]); ctx.stroke();
+    }
+    // FROM / TO label along the pipe, between the ellipse and the photo edge (kept fully on the photo)
+    const conn = pipeConn(i, pairs);
+    if (conn.txt) {
+      const pxPerImg = Math.max(1e-6, toS([1, 0])[0] - toS([0, 0])[0]);
+      const uAng = Math.atan2(u[1], u[0]);
+      let ang = uAng; const flip = Math.cos(ang) < -1e-6 || (Math.abs(Math.cos(ang)) < 1e-6 && Math.sin(ang) < 0);
+      if (flip) ang += Math.PI;
+      // arrow shows flow: OUT = away from the structure (+u), IN = toward it (−u)
+      const flowAlongText = conn.out == null ? null : (conn.out ? 1 : -1) * (flip ? -1 : 1) > 0;
+      const label = flowAlongText == null ? conn.txt : flowAlongText ? `${conn.txt}  ➜` : `⬅  ${conn.txt}`;
+      let fpx = 15 * k;
+      ctx.font = `800 ${fpx}px -apple-system,Segoe UI,Roboto,sans-serif`;
+      let tw = ctx.measureText(label).width;
+      const L = rayExit([e.cx, e.cy], u, imgW, imgH);
+      const ext = Math.abs(e.rx * Math.cos(uAng - e.ang)) + Math.abs(e.ry * Math.sin(uAng - e.ang));   // ellipse reach along u
+      let half = (tw / 2 + 12 * k) / pxPerImg;                      // half label length, image units
+      let t1 = ext + 10 * k / pxPerImg + half, t2 = L - half - 6 * k / pxPerImg;
+      if (t2 < t1) {                                                  // not enough room: shrink the text to fit
+        const room = Math.max(0, L - ext - 16 * k / pxPerImg) * pxPerImg;
+        const f = Math.max(0.55, Math.min(1, room / (tw + 24 * k)));
+        fpx *= f; ctx.font = `800 ${fpx}px -apple-system,Segoe UI,Roboto,sans-serif`; tw = ctx.measureText(label).width;
+        half = (tw / 2 + 12 * k * f) / pxPerImg; t1 = ext + 6 * k / pxPerImg + half; t2 = L - half - 4 * k / pxPerImg;
+      }
+      const tt = t2 >= t1 ? Math.min(Math.max(t1, L * 0.55), t2) : Math.max(0, t2);
+      const M = toS([e.cx + u[0] * tt, e.cy + u[1] * tt]);
+      ctx.save(); ctx.translate(M[0], M[1]); ctx.rotate(ang);
+      ctx.textAlign = "center"; ctx.textBaseline = "middle";
+      const th = fpx * 1.5, pad = 8 * fpx / 15;
+      ctx.fillStyle = "rgba(7,29,73,0.88)"; ctx.fillRect(-tw / 2 - pad, -th / 2, tw + 2 * pad, th);
+      ctx.strokeStyle = col; ctx.lineWidth = 2 * k; ctx.strokeRect(-tw / 2 - pad, -th / 2, tw + 2 * pad, th);
+      ctx.fillStyle = "white"; ctx.fillText(label, 0, 1 * k);
+      ctx.restore();
+    }
+    ctx.restore();
+  });
+}
+
 function drawNorth(ctx, toS, scale, bounds) {
   const n = S.measure && S.measure.north, nA = northImgAngle(); if (!n) return;
   const C = toS(n.center), L = 70 * scale;
@@ -3367,6 +3468,7 @@ function mDraw() {
     ctx.fillStyle = "rgba(0,0,0,0.6)"; ctx.fillRect(P[0] - 22, P[1] - 10, 44, 20);
     ctx.fillStyle = "#fff"; ctx.fillText(`? ${c.score}`, P[0], P[1]);
   });
+  drawPipeCorridors(ctx, toScr, 1, cw, ch, MZ.w, MZ.h);
   const all = ["ref", ...S.pipes.map((_, i) => i)];
   for (const t of all) {
     const o = t === "ref" ? m.ref : m.pipes[t];
@@ -3516,6 +3618,7 @@ function pipeSummary(p, i) {
   bits.push(p.size ? `${p.size}"` : `?"`);
   if (p.mat) bits.push(p.mat);
   if (p.flow) bits.push(p.flow);
+  { const c = pipeConn(i); if (c.other) bits.push(c.txt); }
   if (p.depth != null || p.elev != null) bits.push(`Inv ${p.depth != null ? f2(p.depth) + "'" : "-"}${p.elev != null ? " / El " + f2(p.elev) : ""}`);
   const e = S.measure && estimatePipe(i);
   if (e) bits.push(`[est ${e.inches.toFixed(1)}" → ${e.nom}" · ${e.conf}%]`);
@@ -3541,6 +3644,7 @@ async function renderLabeled(sh, blob) {
   if (sh.main && S.measure) {
     ctx.save(); ctx.beginPath(); ctx.rect(0, 0, W, H); ctx.clip();   // off-photo parts are cut at the edge
     const id = p => p;
+    drawPipeCorridors(ctx, id, u * 1.6, W, H, W, H);
     drawNorth(ctx, id, u * 1.6);
     const m = S.measure, lw = Math.max(3, Math.round(4 * u)), font = `700 ${Math.round(18 * u)}px -apple-system,Segoe UI,Roboto,sans-serif`;
     if (m.ref.a && m.ref.b) drawMeasureLine(ctx, m.ref.a, m.ref.b, "#F1B434", lineText("ref"), lw, font, id, [0, 0, W, H]);
