@@ -760,8 +760,8 @@ const DECLINATION = -5.35;
 /* ── VERSION BADGE ─────────────────────────────────────────────────────────
    Bump APP_VERSION on every push. Each version shows its own sci-fi emoji,
    so a glance at the top-right corner tells you the new build is live.     */
-const APP_VERSION = "3.4";
-const APP_BUILD   = "2026-12-19 16:40";
+const APP_VERSION = "3.5";
+const APP_BUILD   = "2026-12-19 16:50";
 const VERSION_EMOJI = ["🚀","🛸","👽","🤖","🪐","👾","🛰️","☄️","🌌","🔭","🧑‍🚀","🌠"];
 function versionEmoji() {
   const [maj, min] = APP_VERSION.split(".").map(Number);
@@ -4130,8 +4130,8 @@ function wizPanelHTML() {
   return html;
 }
 /* ── pipe corridors: two dashed lines projected from the ellipse along the pipe
-   direction to the photo edge (width = pipe diameter), right-angle marks at the
-   ellipse, and FROM / TO structure written along the pipe.
+   direction to the photo edge (width = pipe diameter), and the FROM / TO
+   structure written along the pipe.
    Direction: the pipe's bearing (field or photo) turned onto the photo using
    north; without north, square off the ellipse's long axis, away from the centre. */
 function pipeConn(i, pairs) {
@@ -4184,12 +4184,7 @@ function drawPipeCorridors(ctx, toS, k, W, H, imgW, imgH) {
       ctx.setLineDash([14 * k, 9 * k]);
       ctx.strokeStyle = "rgba(0,0,0,0.55)"; ctx.lineWidth = 5 * k; ctx.beginPath(); ctx.moveTo(A[0], A[1]); ctx.lineTo(B[0], B[1]); ctx.stroke();
       ctx.strokeStyle = col; ctx.lineWidth = 2.6 * k; ctx.stroke();
-      // right-angle mark where the line leaves the ellipse
       ctx.setLineDash([]);
-      const s = 12, inward = [e.cx - P[0], e.cy - P[1]], il = Math.hypot(...inward) || 1, v = [inward[0] / il, inward[1] / il];
-      const sc = s * k, Q = toS(P), U = [u[0] * sc, u[1] * sc], V = [v[0] * sc, v[1] * sc];
-      ctx.strokeStyle = col; ctx.lineWidth = 2.4 * k;
-      ctx.beginPath(); ctx.moveTo(Q[0] + U[0], Q[1] + U[1]); ctx.lineTo(Q[0] + U[0] + V[0], Q[1] + U[1] + V[1]); ctx.lineTo(Q[0] + V[0], Q[1] + V[1]); ctx.stroke();
     }
     // FROM / TO label along the pipe, between the ellipse and the photo edge (kept fully on the photo)
     const conn = pipeConn(i, pairs);
@@ -4286,14 +4281,18 @@ function mPlace(pt) {
 /* Dots may go past the photo edge (pipe partly out of frame): allowed up to
    one photo-width / photo-height beyond each side.                         */
 function clampOut(p) { return [Math.max(-MZ.w, Math.min(2 * MZ.w, p[0])), Math.max(-MZ.h, Math.min(2 * MZ.h, p[1]))]; }
-function drawMeasureLine(ctx, a, b, color, text, lw, font, toS, box) {
+/* center = pipe axis: drafting centre-line style (long dash · short dash) */
+function drawMeasureLine(ctx, a, b, color, text, lw, font, toS, box, center) {
   const A = toS(a), B = toS(b);
   ctx.save();
   ctx.lineCap = "round";
+  const cl = center ? [lw * 9, lw * 2.6, lw * 1.6, lw * 2.6] : [];
+  ctx.setLineDash(cl);
   ctx.strokeStyle = "rgba(0,0,0,0.6)"; ctx.lineWidth = lw + 3;
   ctx.beginPath(); ctx.moveTo(A[0], A[1]); ctx.lineTo(B[0], B[1]); ctx.stroke();
   ctx.strokeStyle = color; ctx.lineWidth = lw;
   ctx.beginPath(); ctx.moveTo(A[0], A[1]); ctx.lineTo(B[0], B[1]); ctx.stroke();
+  ctx.setLineDash([]);
   // end ticks
   const ang = Math.atan2(B[1] - A[1], B[0] - A[0]) + Math.PI / 2, tl = lw * 3.2;
   for (const P of [A, B]) {
@@ -4365,7 +4364,7 @@ function mDraw() {
         ctx.lineWidth = 2.5; ctx.strokeStyle = col; ctx.setLineDash([3, 3]); ctx.stroke(); ctx.setLineDash([]);
       }
     }
-    if (o.a && o.b) drawMeasureLine(ctx, o.a, o.b, col, lineText(t), active ? 3 : 2, "700 13px -apple-system,sans-serif", toScr, [0, 0, cw, ch]);
+    if (o.a && o.b) drawMeasureLine(ctx, o.a, o.b, col, lineText(t), active ? 3 : 2, "700 13px -apple-system,sans-serif", toScr, [0, 0, cw, ch], t !== "ref");
     for (const p of [o.a, o.b]) {
       if (!p) continue;
       const P = toScr(p);
@@ -4535,7 +4534,7 @@ function paintLabeled(ctx, sh, L, drawPhoto) {
       ctx.save(); ctx.lineWidth = lw + 3; ctx.strokeStyle = "rgba(0,0,0,0.55)";
       ctx.beginPath(); ctx.ellipse(e.cx, e.cy, e.rx, e.ry, e.ang, 0, Math.PI * 2); ctx.stroke();
       ctx.lineWidth = lw; ctx.strokeStyle = col; ctx.stroke(); ctx.restore();
-      drawMeasureLine(ctx, o.a, o.b, col, lineText(i), lw, font, id, [0, 0, W, H]);
+      drawMeasureLine(ctx, o.a, o.b, col, lineText(i), lw, font, id, [0, 0, W, H], true);
     });
     ctx.restore();
   }
