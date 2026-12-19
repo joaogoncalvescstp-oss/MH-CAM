@@ -728,8 +728,8 @@ const DECLINATION = -5.35;
 /* ── VERSION BADGE ─────────────────────────────────────────────────────────
    Bump APP_VERSION on every push. Each version shows its own sci-fi emoji,
    so a glance at the top-right corner tells you the new build is live.     */
-const APP_VERSION = "2.2";
-const APP_BUILD   = "2026-12-19 12:30";
+const APP_VERSION = "2.3";
+const APP_BUILD   = "2026-12-19 13:10";
 const VERSION_EMOJI = ["🚀","🛸","👽","🤖","🪐","👾","🛰️","☄️","🌌","🔭","🧑‍🚀","🌠"];
 function versionEmoji() {
   const [maj, min] = APP_VERSION.split(".").map(Number);
@@ -1294,6 +1294,7 @@ async function storePhoto(file, sh, live) {
   if (sh.key === "down" && S.measure) {           // new photo = old taps no longer line up
     S.measure.ref.a = S.measure.ref.b = null;
     S.measure.pipes = {};
+    delete S.measure.north;
   }
   const ex = readExifBasics(new Uint8Array(await file.slice(0, 256 * 1024).arrayBuffer()));
   const gps = ex.gps || (live && gpsCache ? { ...gpsCache } : null);
@@ -2969,6 +2970,7 @@ function mRenderChrome() {
     return `<button class="m-chip${MZ.target === t ? " on" : ""}" onclick="mSetTarget(${t === "ref" ? "'ref'" : t})"><span class="dot" style="background:${targetColor(t)}"></span>${label}${done ? " ✓" : ""}</button>`;
   };
   $("mChips").innerHTML = chip("ref", "📏 Scale") + S.pipes.map((_, i) => chip(i, `P${i + 1}`)).join("");
+  if (MZ.wiz) { $("mPanel").innerHTML = wizPanelHTML(); return; }
 
   const r = m.ref;
   let help;
@@ -2999,6 +3001,7 @@ function mRenderChrome() {
     <div class="m-row">
       <button class="mini-btn" style="height:36px;${MZ.tapFit ? "" : "background:rgba(255,255,255,0.15)"}" onclick="mToggleTapFit()">👆 Tap-fit: ${MZ.tapFit ? "ON" : "OFF"}</button>
       <button class="mini-btn" style="height:36px;background:rgba(241,180,52,0.9);color:#071D49" onclick="mFindPipes()">🔍 Find pipes</button>
+      <button class="mini-btn" style="height:36px;background:#34c759;color:#071D49" onclick="wizStart()">🧭 Guided</button>
       ${MZ.sugg.length ? `<button class="mini-btn" style="height:36px" onclick="mUseAllSugg()">Use all</button><button class="mini-btn" style="height:36px;background:rgba(255,255,255,0.15)" onclick="MZ.sugg=[];mRenderChrome();mDraw()">✕</button>` : ""}
     </div>
     <div class="m-row">
@@ -3084,6 +3087,186 @@ function insideEllipse(e, p) {
   const x = dx * c - dy * s, y = dx * s + dy * c;
   return (x * x) / (e.rx * e.rx) + (y * y) / (e.ry * e.ry) <= 1.1;
 }
+/* ═══════════════ 🧭 GUIDED: north → pipes → line up → check ═══════════════
+   1 North: drag from the structure centre toward north on the photo, or use
+     the phone compass saved with the photo (looking down, the top of the photo
+     points the way the top of the phone pointed).
+   2 Pipes: tap each pipe opening, clockwise from north (tap-fit, or a starting
+     oval laid along the wall).
+   3 Line up each ellipse.
+   4 Check: directions from the photo → match design pipes → size/material.   */
+function imgAz(from, to) { return ((Math.atan2(to[0] - from[0], -(to[1] - from[1])) * 180 / Math.PI) + 360) % 360; } // clockwise from photo-up
+function northImgAngle() {
+  const n = S.measure && S.measure.north; if (!n) return null;
+  if (n.north) return imgAz(n.center, n.north);
+  if (n.az != null) return (360 - n.az) % 360;
+  return null;
+}
+function pipeBearing(i) {
+  const n = S.measure && S.measure.north, nA = northImgAngle(), e = pipeEllipse(S.measure && S.measure.pipes[i]);
+  if (!n || nA == null || !e) return null;
+  return (imgAz(n.center, [e.cx, e.cy]) - nA + 360) % 360;
+}
+function photoHeading() { const m = S.photos.down; return m && m.heading != null ? m.heading : null; }
+function wizStart() {
+  const m = ensureMeasure();
+  const had = S.pipes.some((p, i) => (m.pipes[i] && m.pipes[i].b));
+  if (had && !confirm("Start the guided steps? Your pipe ellipses will be replaced by the ones you tap. Sizes and materials you typed stay with their pipe numbers.")) return;
+  if (!m.north) m.north = { center: [MZ.w / 2, MZ.h / 2], north: null, az: null };
+  MZ.wiz = { step: "north", taps: 0 };
+  MZ.sugg = [];
+  mRenderChrome(); mDraw();
+}
+function wizExit() { MZ.wiz = null; mRenderChrome(); mDraw(); }
+function wizCompass() {
+  const h = photoHeading(); if (h == null) return;
+  const n = S.measure.north; n.az = h; n.north = null;
+  save(); mRenderChrome(); mDraw();
+}
+function wizGo(step) {
+  if (step === "pipes") {
+    if (northImgAngle() == null) { toast("Set north first"); return; }
+    MZ.wiz.taps = 0;
+    S.measure.pipes = {};
+    MZ.target = 0;
+  }
+  if (step === "fit") {
+    if (!MZ.wiz.taps) { toast("Tap at least one pipe"); return; }
+    const extra = S.pipes.slice(MZ.wiz.taps);
+    if (extra.length && (!extra.some(p => p.size || p.mat || p.src != null || p.note) || confirm(`You tapped ${MZ.wiz.taps} pipe(s) but the list has ${S.pipes.length}. Remove the extra pipe(s) and their data?`)))
+      S.pipes.length = MZ.wiz.taps;
+    MZ.target = 0;
+  }
+  if (step === "check") wizApplyBearings();
+  MZ.wiz.step = step;
+  save(); mRenderChrome(); mDraw();
+}
+function wizAddPipe(pt) {
+  const k = MZ.wiz.taps;
+  if (k >= 12) { toast("12 pipes max"); return; }
+  while (S.pipes.length <= k) S.pipes.push(newPipe());
+  const o = targetObj(k); o.a = o.b = null; delete o.minor; delete o.auto;
+  if (!mTapFit(pt, k)) {
+    // starting oval, long side along the wall (a pipe in the wall looks squashed toward the centre)
+    const c = S.measure.north.center, rad = Math.atan2(pt[1] - c[1], pt[0] - c[0]);
+    const rx = 0.06 * Math.max(MZ.w, MZ.h);
+    setPipeFromEllipse(o, { cx: pt[0], cy: pt[1], rx, ry: rx * 0.6, ang: rad + Math.PI / 2 }, "guess");
+  }
+  MZ.wiz.taps = k + 1; MZ.target = k;
+  if (navigator.vibrate) navigator.vibrate(15);
+  save(); mRenderChrome(); mDraw();
+}
+function wizUndo() {
+  if (!MZ.wiz.taps) return;
+  MZ.wiz.taps--; delete S.measure.pipes[MZ.wiz.taps];
+  save(); mRenderChrome(); mDraw();
+}
+function wizApplyBearings() {
+  S.pipes.forEach((p, i) => { const b = pipeBearing(i); if (b != null) { p.dir = Math.round(b) % 360; p.dirSrc = "photo"; delete p.recPipe; } });
+  save();
+}
+function refReady() { const r = S.measure && S.measure.ref; return !!(r && r.a && r.b && r.inches); }
+function longAxisEnds(o) {
+  const e = pipeEllipse(o);
+  if (2 * e.ry <= 2 * e.rx) return [o.a, o.b];
+  const nx = -Math.sin(e.ang), ny = Math.cos(e.ang);
+  return [[e.cx - nx * e.ry, e.cy - ny * e.ry], [e.cx + nx * e.ry, e.cy + ny * e.ry]];
+}
+/* use a design pipe's diameter as the scale for the whole photo */
+function wizScaleFrom(i) {
+  const pr = pairPipes()[i]; if (!pr || pr.r.dia == null) return;
+  const [a, b] = longAxisEnds(S.measure.pipes[i]);
+  S.measure.ref = { a, b, preset: "pipe", inches: pr.r.dia, same: true, fromPipe: i };
+  save(); mRenderChrome(); mDraw();
+  toast(`Scale set from P${i + 1} = design ${pr.r.dia}"`);
+}
+function wizUse(i, what) {
+  const p = S.pipes[i], pr = pairPipes()[i], e = estimatePipe(i);
+  if (what === "design" && pr) { if (pr.r.dia != null) p.size = String(pr.r.dia); if (pr.r.mat) p.mat = pr.r.mat; if (!p.flow) p.flow = pr.r.out ? "OUT" : "IN"; p.recPipe = pr.r.name; }
+  if (what === "photo" && e) p.size = String(e.nom);
+  save(); mRenderChrome();
+}
+function wizUseAllDesign() { S.pipes.forEach((_, i) => wizUse(i, "design")); toast("Design size and material used for matched pipes"); }
+function nomStep(a, b) { const ia = NOMINAL.indexOf(a), ib = NOMINAL.indexOf(b); return ia < 0 || ib < 0 ? 99 : Math.abs(ia - ib); }
+function wizPanelHTML() {
+  const w = MZ.wiz, n = S.measure.north, h = photoHeading();
+  const btn = (txt, fn, style = "") => `<button class="mini-btn" style="height:38px;${style}" onclick="${fn}">${txt}</button>`;
+  const exit = btn("✕ Exit", "wizExit()", "background:rgba(255,255,255,0.15)");
+  const steps = ["north", "pipes", "fit", "check"], cur = steps.indexOf(w.step);
+  const bar = `<div style="display:flex;gap:4px;margin-bottom:8px">${["North", "Pipes", "Line up", "Check"].map((s, k) =>
+    `<span class="conf ${k < cur ? "hi" : k === cur ? "md" : ""}" style="${k > cur ? "background:rgba(255,255,255,0.08);color:rgba(255,255,255,0.5)" : ""}">${k + 1} ${s}</span>`).join("")}</div>`;
+  if (w.step === "north") {
+    const set = northImgAngle() != null;
+    return `${bar}<div class="m-help"><b>Step 1 — North.</b> Drag from the <b>centre of the structure</b> toward <b>north</b> on the photo.
+      Or use the phone compass from when the photo was taken. Tap to move the centre.</div>
+      <div class="m-row" style="flex-wrap:wrap">
+        ${h != null ? btn(`🧭 Use phone compass (${Math.round(h)}°)`, "wizCompass()") : `<span class="derived">No compass reading with this photo (taken from files) — drag north instead.</span>`}
+        ${btn("Next → pipes", "wizGo('pipes')", set ? "" : "opacity:0.4")} ${exit}</div>
+      ${set ? `<div class="derived">North set ${n.north ? "from the photo" : `from compass ${Math.round(n.az)}°`}.</div>` : ""}`;
+  }
+  if (w.step === "pipes") {
+    return `${bar}<div class="m-help"><b>Step 2 — Pipes.</b> Tap each pipe opening, going <b>clockwise from north</b>. ${w.taps} tapped.</div>
+      <div class="m-row">${btn("↶ Undo", "wizUndo()", "background:rgba(255,255,255,0.15)")} ${btn("Done → line up", "wizGo('fit')")} ${exit}</div>`;
+  }
+  if (w.step === "fit") {
+    return `${bar}<div class="m-help"><b>Step 3 — Line up.</b> For each pipe (chips at the top), drag the two end dots onto the rim and the third dot to fit the oval width. Dashed = still a guess.</div>
+      <div class="m-row">${btn("← Re-tap pipes", "wizGo('pipes')", "background:rgba(255,255,255,0.15)")} ${btn("Check →", "wizGo('check')")} ${exit}</div>`;
+  }
+  // check
+  const st = linkedRecord(), pairs = st ? pairPipes() : [];
+  let html = `${bar}<div class="m-help"><b>Step 4 — Check.</b> Directions come from the photo and north.
+    ${st ? `Matched to design <b>${esc(st.base || st.name)}</b> by direction (within 35°).` : "No design structure linked — sizes come from the photo only."}</div>`;
+  if (!refReady() && st) {
+    const cands = S.pipes.map((_, i) => i).filter(i => pairs[i] && pairs[i].r.dia != null)
+      // largest design pipe first (a bigger target gives a steadier scale); hand-checked ovals before guesses
+      .sort((a, b) => (pairs[b].r.dia - pairs[a].r.dia) || ((S.measure.pipes[a].auto ? 1 : 0) - (S.measure.pipes[b].auto ? 1 : 0)));
+    html += `<div class="warnmsg" style="margin-bottom:6px">No scale yet. Use a design pipe as the scale (largest design pipe first — line its oval up carefully), or set 📏 Scale.</div>
+      <div class="m-row" style="flex-wrap:wrap">${cands.map(i => btn(`Scale = P${i + 1} (${pairs[i].r.dia}")`, `wizScaleFrom(${i})`)).join(" ") || '<span class="derived">No matched pipe with a design size.</span>'}</div>`;
+  }
+  html += S.pipes.map((p, i) => {
+    const pr = pairs[i], e = estimatePipe(i), b = pipeBearing(i);
+    const dirTxt = b != null ? `${card16(b)} ${Math.round(b)}°` : "?";
+    let verdict = "";
+    if (pr && e && pr.r.dia != null) {
+      const s = nomStep(e.nom, pr.r.dia);
+      verdict = S.measure.ref.fromPipe === i ? `<span class="conf md">scale pipe</span>` :
+        s === 0 ? `<span class="conf hi">photo agrees</span>` : s === 1 ? `<span class="conf md">photo 1 size off (${e.nom}")</span>` : `<span class="conf lo">photo says ${e.nom}"</span>`;
+    }
+    return `<div class="m-res" style="flex-wrap:wrap"><span class="dot" style="display:inline-block;width:10px;height:10px;border-radius:50%;background:${targetColor(i)}"></span>
+      <span class="what"><b>P${i + 1}</b> ${dirTxt}${pr ? ` → design ${esc(shortPipe(pr.r.name))} ${fmtBearing(pr.r.bearing)} <b>${pr.r.dia != null ? pr.r.dia + '"' : "?"} ${esc(pr.r.mat || "")}</b>` : st ? ` <span class="warnmsg">no design pipe this way</span>` : ""}
+        <br><small>${e ? `photo ${e.inches.toFixed(1)}" → ${e.nom}" (${e.conf}%)` : "photo: set scale"} ${verdict}</small></span>
+      ${pr ? btn("Use design", `wizUse(${i},'design')`) : ""} ${e ? btn("Use photo", `wizUse(${i},'photo')`, "background:rgba(255,255,255,0.15)") : ""}
+      <span class="derived" style="width:100%">Entered: ${p.size ? p.size + '"' : "—"} ${p.mat || ""}</span></div>`;
+  }).join("");
+  if (st) {
+    const used = new Set(pairs.filter(Boolean).map(x => x.r.name));
+    const missed = recordPipesFor(st).filter(r => !used.has(r.name));
+    if (missed.length) html += `<div class="derived" style="margin-top:6px">Design pipes not found in the photo: ${missed.map(r => `${esc(shortPipe(r.name))} ${fmtBearing(r.bearing)} ${r.dia != null ? r.dia + '"' : ""}`).join(" · ")} — check north, or the pipe may be out of view.</div>`;
+  }
+  html += `<div class="m-row" style="margin-top:8px">${st ? btn("Use design for all matched", "wizUseAllDesign()") : btn("🗺 Link design on map", "closeMeasure();openMap()")} ${btn("✓ Done", "wizExit()", "background:#34c759")}</div>`;
+  return html;
+}
+function drawNorth(ctx, toS, scale, bounds) {
+  const n = S.measure && S.measure.north, nA = northImgAngle(); if (!n) return;
+  const C = toS(n.center), L = 70 * scale;
+  ctx.save();
+  ctx.strokeStyle = "#F1B434"; ctx.fillStyle = "#F1B434"; ctx.lineWidth = 3 * scale;
+  ctx.beginPath(); ctx.moveTo(C[0] - 9 * scale, C[1]); ctx.lineTo(C[0] + 9 * scale, C[1]); ctx.moveTo(C[0], C[1] - 9 * scale); ctx.lineTo(C[0], C[1] + 9 * scale); ctx.stroke();
+  if (nA != null) {
+    const r = nA * Math.PI / 180, E = [C[0] + Math.sin(r) * L, C[1] - Math.cos(r) * L];
+    ctx.strokeStyle = "rgba(0,0,0,0.6)"; ctx.lineWidth = 6 * scale; ctx.beginPath(); ctx.moveTo(C[0], C[1]); ctx.lineTo(E[0], E[1]); ctx.stroke();
+    ctx.strokeStyle = "#F1B434"; ctx.lineWidth = 3.5 * scale; ctx.stroke();
+    ctx.save(); ctx.translate(E[0], E[1]); ctx.rotate(r);
+    ctx.beginPath(); ctx.moveTo(0, -12 * scale); ctx.lineTo(-8 * scale, 4 * scale); ctx.lineTo(8 * scale, 4 * scale); ctx.closePath(); ctx.fill();
+    ctx.restore();
+    ctx.font = `900 ${16 * scale}px -apple-system,sans-serif`; ctx.textAlign = "center"; ctx.textBaseline = "middle";
+    ctx.strokeStyle = "rgba(0,0,0,0.8)"; ctx.lineWidth = 4 * scale;
+    const T = [C[0] + Math.sin(r) * (L + 20 * scale), C[1] - Math.cos(r) * (L + 20 * scale)];
+    ctx.strokeText("N", T[0], T[1]); ctx.fillText("N", T[0], T[1]);
+  }
+  ctx.restore();
+}
+
 function mPlace(pt) {
   pt = clampOut(pt);
   // 1) tapped a suggestion → give it to the selected pipe
@@ -3159,8 +3342,8 @@ function drawMeasureLine(ctx, a, b, color, text, lw, font, toS, box) {
 function lineText(t) {
   const m = S.measure;
   if (t === "ref") return `${Math.round(m.ref.inches * 10) / 10}" ref`;
-  const e = estimatePipe(t);
-  return e ? `P${t + 1} ${e.nom}" (${e.inches.toFixed(1)}) ${e.conf}%` : `P${t + 1}`;
+  const e = estimatePipe(t), b = pipeBearing(t), d = b != null ? ` ${card8(b)}` : "";
+  return e ? `P${t + 1}${d} ${e.nom}" (${e.inches.toFixed(1)}) ${e.conf}%` : `P${t + 1}${d}`;
 }
 function mDraw() {
   if (!MZ) return;
@@ -3209,6 +3392,15 @@ function mDraw() {
       ctx.beginPath(); ctx.arc(P[0], P[1], 2, 0, Math.PI * 2); ctx.fillStyle = col; ctx.fill();
     }
   }
+  drawNorth(ctx, toScr, 1);
+  if (MZ.wiz && MZ.wiz.step === "north") {
+    const n = S.measure.north;
+    for (const q of [n.center, n.north]) {
+      if (!q) continue; const Q = toScr(q);
+      ctx.beginPath(); ctx.arc(Q[0], Q[1], 13, 0, Math.PI * 2); ctx.fillStyle = "rgba(241,180,52,0.25)"; ctx.fill();
+      ctx.lineWidth = 2.5; ctx.strokeStyle = "#F1B434"; ctx.stroke();
+    }
+  }
   // magnifier while dragging a dot
   if (MZ.drag) {
     const o = targetObj(MZ.drag.t), p = MZ.drag.k === "c" ? pipeEllipse(o).c : o[MZ.drag.k];
@@ -3239,6 +3431,13 @@ mCanvas.addEventListener("pointerdown", e => {
     MZ.mode = "pinch"; MZ.drag = null;
     MZ.pinch = { d0: pxDist(p1, p2), s0: MZ.view.s, mid: toImg((p1[0] + p2[0]) / 2, (p1[1] + p2[1]) / 2) };
     return;
+  }
+  if (MZ.wiz && MZ.wiz.step === "north") {
+    const n = S.measure.north;
+    if (n.north && pxDist(toScr(n.north), pos) < 30) { MZ.mode = "wdrag"; MZ.wkey = "north"; return; }
+    // centre dot: moves the centre once north is set; before that, a drag from it draws the arrow
+    if (n.north && pxDist(toScr(n.center), pos) < 30) { MZ.mode = "wdrag"; MZ.wkey = "center"; return; }
+    MZ.mode = "tap"; MZ.start = pos; MZ.last = pos; return;
   }
   const o = targetObj(MZ.target);
   for (const k of ["a", "b"]) {
@@ -3274,6 +3473,18 @@ mCanvas.addEventListener("pointermove", e => {
     if (MZ.drag.t !== "ref") o.auto = null;   // checked by hand now
     mDraw(); return;
   }
+  if (MZ.mode === "wdrag") {
+    const n = S.measure.north, ip = clampOut(toImg(pos[0], pos[1]));
+    if (MZ.wkey === "center" && n.north) n.north = [n.north[0] + ip[0] - n.center[0], n.north[1] + ip[1] - n.center[1]];
+    n[MZ.wkey] = ip; if (MZ.wkey === "north") n.az = null;
+    mDraw(); return;
+  }
+  if (MZ.mode === "tap" && MZ.wiz && MZ.wiz.step === "north" && pxDist(pos, MZ.start) > 8) MZ.mode = "warrow";
+  if (MZ.mode === "warrow") {             // drag = centre → north arrow
+    const n = S.measure.north;
+    n.center = clampOut(toImg(MZ.start[0], MZ.start[1])); n.north = clampOut(toImg(pos[0], pos[1])); n.az = null;
+    mDraw(); return;
+  }
   if (MZ.mode === "tap" && pxDist(pos, MZ.start) > 8) MZ.mode = "pan";
   if (MZ.mode === "pan") {
     MZ.view.ox += pos[0] - MZ.last[0]; MZ.view.oy += pos[1] - MZ.last[1];
@@ -3284,7 +3495,13 @@ function mPointerEnd(e) {
   if (!MZ || !MZ.pointers.has(e.pointerId)) return;
   const pos = mPos(e);
   MZ.pointers.delete(e.pointerId);
-  if (MZ.mode === "tap") mPlace(toImg(pos[0], pos[1]));
+  if (MZ.mode === "tap" && MZ.wiz && MZ.wiz.step === "north") {          // tap = move the centre
+    const n = S.measure.north, ip = clampOut(toImg(pos[0], pos[1]));
+    if (n.north) n.north = [n.north[0] + ip[0] - n.center[0], n.north[1] + ip[1] - n.center[1]];
+    n.center = ip; save(); mRenderChrome(); mDraw();
+  } else if (MZ.mode === "tap" && MZ.wiz && MZ.wiz.step === "pipes") wizAddPipe(clampOut(toImg(pos[0], pos[1])));
+  else if (MZ.mode === "tap") mPlace(toImg(pos[0], pos[1]));
+  if (MZ.mode === "wdrag" || MZ.mode === "warrow") { save(); mRenderChrome(); mDraw(); }
   if (MZ.mode === "drag") { MZ.drag = null; save(); mRenderChrome(); mDraw(); }
   if (MZ.pointers.size === 0) MZ.mode = null;
   else if (MZ.mode === "pinch") { MZ.mode = "pan"; MZ.last = [...MZ.pointers.values()][0]; }
@@ -3324,6 +3541,7 @@ async function renderLabeled(sh, blob) {
   if (sh.main && S.measure) {
     ctx.save(); ctx.beginPath(); ctx.rect(0, 0, W, H); ctx.clip();   // off-photo parts are cut at the edge
     const id = p => p;
+    drawNorth(ctx, id, u * 1.6);
     const m = S.measure, lw = Math.max(3, Math.round(4 * u)), font = `700 ${Math.round(18 * u)}px -apple-system,Segoe UI,Roboto,sans-serif`;
     if (m.ref.a && m.ref.b) drawMeasureLine(ctx, m.ref.a, m.ref.b, "#F1B434", lineText("ref"), lw, font, id, [0, 0, W, H]);
     S.pipes.forEach((_, i) => {
