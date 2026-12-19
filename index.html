@@ -728,8 +728,8 @@ const DECLINATION = -5.35;
 /* ── VERSION BADGE ─────────────────────────────────────────────────────────
    Bump APP_VERSION on every push. Each version shows its own sci-fi emoji,
    so a glance at the top-right corner tells you the new build is live.     */
-const APP_VERSION = "2.1";
-const APP_BUILD   = "2026-12-19 12:10";
+const APP_VERSION = "2.2";
+const APP_BUILD   = "2026-12-19 12:30";
 const VERSION_EMOJI = ["🚀","🛸","👽","🤖","🪐","👾","🛰️","☄️","🌌","🔭","🧑‍🚀","🌠"];
 function versionEmoji() {
   const [maj, min] = APP_VERSION.split(".").map(Number);
@@ -2859,7 +2859,8 @@ function nearestNominal(x) {
 function estimatePipe(i) {
   const m = S.measure, r = m && m.ref, pm = m && m.pipes[i];
   if (!r || !r.a || !r.b || !r.inches || !pm || !pm.a || !pm.b) return null;
-  const refPx = pxDist(r.a, r.b), pipePx = pxDist(pm.a, pm.b);
+  // a round pipe seen at an angle is an oval: its true diameter is the LONGER axis
+  const refPx = pxDist(r.a, r.b), pipePx = Math.max(pxDist(pm.a, pm.b), pm.minor || 0);
   if (refPx < 5 || pipePx < 3) return null;
   const inches = pipePx * (r.inches / refPx);
   const nom = nearestNominal(inches);
@@ -2939,7 +2940,7 @@ new ResizeObserver(() => {
   if (!MZ) return;
   const r = $("mStage").getBoundingClientRect(), key = `${Math.round(r.width)}x${Math.round(r.height)}`;
   if (key === _mStageSize) return;
-  const zoomed = MZ.view.s > MZ.fit * 1.01;
+  const zoomed = Math.abs(MZ.view.s / MZ.fit - 1) > 0.01;
   const keep = zoomed ? { rel: MZ.view.s / MZ.fit, c: toImg(r.width / 2, r.height / 2) } : null;
   _mStageSize = key;
   mLayout();
@@ -2975,7 +2976,7 @@ function mRenderChrome() {
     help = `<b>Step 1 — scale.</b> Tap the two ends of something with a known size, at the same depth as the pipes. Best: tap across the <b>barrel wall to wall at the floor</b>. Pinch to zoom, drag a dot to fine-tune.`;
   } else {
     help = MZ.tapFit
-      ? `<b>Pipe ${MZ.target + 1}.</b> <b>Tap inside the pipe opening</b> — the app fits an ellipse to its rim. If it misses, drag the dots: the two ends set the size, the third dot sets the width of the oval.`
+      ? `<b>Pipe ${MZ.target + 1}.</b> <b>Tap inside the pipe opening</b> — the app fits an ellipse to its rim. If it misses, drag the dots: the two ends set the size, the third dot sets the width of the oval. Dots can go past the photo edge (dashed line) when the pipe is partly out of frame — pinch out to make room.`
       : `<b>Pipe ${MZ.target + 1}.</b> Tap the two <b>inside edges across the opening's longest width</b> (not the grout or bell). Pipes in the side walls look squashed from above, so measure along the long side of the oval. Drag the third dot to fit the oval.`;
   }
   if (MZ.sugg.length) help = `<b>${MZ.sugg.length} possible pipe${MZ.sugg.length > 1 ? "s" : ""} found</b> (dashed). Tap one to give it to <b>${MZ.target === "ref" ? "P1" : "P" + (MZ.target + 1)}</b>, or use <b>Use all</b>. Expect misses and false hits — check each one.`;
@@ -3084,7 +3085,7 @@ function insideEllipse(e, p) {
   return (x * x) / (e.rx * e.rx) + (y * y) / (e.ry * e.ry) <= 1.1;
 }
 function mPlace(pt) {
-  pt = [Math.max(0, Math.min(MZ.w, pt[0])), Math.max(0, Math.min(MZ.h, pt[1]))];
+  pt = clampOut(pt);
   // 1) tapped a suggestion → give it to the selected pipe
   const sj = MZ.sugg.findIndex(c => insideEllipse({ cx: c.cx, cy: c.cy, rx: c.rx, ry: c.ry, ang: c.ang }, pt));
   if (sj >= 0) { mAssignSugg(sj, MZ.target === "ref" ? 0 : MZ.target); return; }
@@ -3117,7 +3118,10 @@ function mPlace(pt) {
   save(); mRenderChrome(); mDraw();
 }
 
-function drawMeasureLine(ctx, a, b, color, text, lw, font, toS) {
+/* Dots may go past the photo edge (pipe partly out of frame): allowed up to
+   one photo-width / photo-height beyond each side.                         */
+function clampOut(p) { return [Math.max(-MZ.w, Math.min(2 * MZ.w, p[0])), Math.max(-MZ.h, Math.min(2 * MZ.h, p[1]))]; }
+function drawMeasureLine(ctx, a, b, color, text, lw, font, toS, box) {
   const A = toS(a), B = toS(b);
   ctx.save();
   ctx.lineCap = "round";
@@ -3137,14 +3141,18 @@ function drawMeasureLine(ctx, a, b, color, text, lw, font, toS) {
     ctx.font = font;
     const mx = (A[0] + B[0]) / 2, my = (A[1] + B[1]) / 2;
     const px = parseFloat((/(\d+(?:\.\d+)?)px/.exec(font) || [0, 14])[1]);   // font size, not weight
-    const tw = ctx.measureText(text).width, th = px * 1.35;
-    const y = my - lw * 3 - th;
+    const tw = ctx.measureText(text).width, th = px * 1.35, bw = tw + th * 0.6;
+    let x = mx, y = my - lw * 3 - th;
+    if (box) {
+      x = Math.max(box[0] + bw / 2 + 4, Math.min(box[2] - bw / 2 - 4, x));
+      y = Math.max(box[1] + 4, Math.min(box[3] - th - 4, y));
+    }
     ctx.fillStyle = "rgba(7,29,73,0.85)";
-    ctx.fillRect(mx - tw / 2 - th * 0.3, y, tw + th * 0.6, th);
+    ctx.fillRect(x - bw / 2, y, bw, th);
     ctx.strokeStyle = color; ctx.lineWidth = Math.max(1, lw / 2);
-    ctx.strokeRect(mx - tw / 2 - th * 0.3, y, tw + th * 0.6, th);
+    ctx.strokeRect(x - bw / 2, y, bw, th);
     ctx.fillStyle = "white"; ctx.textAlign = "center"; ctx.textBaseline = "middle";
-    ctx.fillText(text, mx, y + th / 2);
+    ctx.fillText(text, x, y + th / 2);
   }
   ctx.restore();
 }
@@ -3162,7 +3170,10 @@ function mDraw() {
   ctx.fillStyle = "#000"; ctx.fillRect(0, 0, cw, ch);
   const v = MZ.view;
   ctx.imageSmoothingQuality = "high";
+  ctx.fillStyle = "#1a1a1a"; ctx.fillRect(0, 0, cw, ch);          // area outside the photo
   ctx.drawImage(MZ.bmp, v.ox, v.oy, MZ.w * v.s, MZ.h * v.s);
+  ctx.save(); ctx.setLineDash([6, 5]); ctx.strokeStyle = "rgba(255,255,255,0.55)"; ctx.lineWidth = 1.5;
+  ctx.strokeRect(v.ox, v.oy, MZ.w * v.s, MZ.h * v.s); ctx.restore();
   const m = S.measure;
   // suggestions (dashed white)
   MZ.sugg.forEach((c, j) => {
@@ -3188,7 +3199,7 @@ function mDraw() {
         ctx.lineWidth = 2.5; ctx.strokeStyle = col; ctx.setLineDash([3, 3]); ctx.stroke(); ctx.setLineDash([]);
       }
     }
-    if (o.a && o.b) drawMeasureLine(ctx, o.a, o.b, col, lineText(t), active ? 3 : 2, "700 13px -apple-system,sans-serif", toScr);
+    if (o.a && o.b) drawMeasureLine(ctx, o.a, o.b, col, lineText(t), active ? 3 : 2, "700 13px -apple-system,sans-serif", toScr, [0, 0, cw, ch]);
     for (const p of [o.a, o.b]) {
       if (!p) continue;
       const P = toScr(p);
@@ -3245,7 +3256,7 @@ mCanvas.addEventListener("pointermove", e => {
   MZ.pointers.set(e.pointerId, pos);
   if (MZ.mode === "pinch" && MZ.pointers.size === 2) {
     const [p1, p2] = [...MZ.pointers.values()];
-    const s = Math.max(MZ.fit, Math.min(MZ.fit * 14, MZ.pinch.s0 * pxDist(p1, p2) / MZ.pinch.d0));
+    const s = Math.max(MZ.fit * 0.45, Math.min(MZ.fit * 14, MZ.pinch.s0 * pxDist(p1, p2) / MZ.pinch.d0));
     const mid = [(p1[0] + p2[0]) / 2, (p1[1] + p2[1]) / 2];
     MZ.view.s = s;
     MZ.view.ox = mid[0] - MZ.pinch.mid[0] * s;
@@ -3258,7 +3269,7 @@ mCanvas.addEventListener("pointermove", e => {
       const e = pipeEllipse(o), nx = -Math.sin(e.ang), ny = Math.cos(e.ang);
       o.minor = Math.max(4, 2 * Math.abs((ip[0] - e.cx) * nx + (ip[1] - e.cy) * ny));
     } else {
-      o[MZ.drag.k] = [Math.max(0, Math.min(MZ.w, ip[0])), Math.max(0, Math.min(MZ.h, ip[1]))];
+      o[MZ.drag.k] = clampOut(ip);
     }
     if (MZ.drag.t !== "ref") o.auto = null;   // checked by hand now
     mDraw(); return;
@@ -3311,17 +3322,19 @@ async function renderLabeled(sh, blob) {
   ctx.drawImage(bmp, 0, 0);
   if (bmp.close) bmp.close();
   if (sh.main && S.measure) {
+    ctx.save(); ctx.beginPath(); ctx.rect(0, 0, W, H); ctx.clip();   // off-photo parts are cut at the edge
     const id = p => p;
     const m = S.measure, lw = Math.max(3, Math.round(4 * u)), font = `700 ${Math.round(18 * u)}px -apple-system,Segoe UI,Roboto,sans-serif`;
-    if (m.ref.a && m.ref.b) drawMeasureLine(ctx, m.ref.a, m.ref.b, "#F1B434", lineText("ref"), lw, font, id);
+    if (m.ref.a && m.ref.b) drawMeasureLine(ctx, m.ref.a, m.ref.b, "#F1B434", lineText("ref"), lw, font, id, [0, 0, W, H]);
     S.pipes.forEach((_, i) => {
       const o = m.pipes[i]; if (!(o && o.a && o.b)) return;
       const e = pipeEllipse(o), col = PIPE_COLORS[i % PIPE_COLORS.length];
       ctx.save(); ctx.lineWidth = lw + 3; ctx.strokeStyle = "rgba(0,0,0,0.55)";
       ctx.beginPath(); ctx.ellipse(e.cx, e.cy, e.rx, e.ry, e.ang, 0, Math.PI * 2); ctx.stroke();
       ctx.lineWidth = lw; ctx.strokeStyle = col; ctx.stroke(); ctx.restore();
-      drawMeasureLine(ctx, o.a, o.b, col, lineText(i), lw, font, id);
+      drawMeasureLine(ctx, o.a, o.b, col, lineText(i), lw, font, id, [0, 0, W, H]);
     });
+    ctx.restore();
   }
   ctx.fillStyle = "#071D49";
   ctx.fillRect(0, H, W, stripH);
