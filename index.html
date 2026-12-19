@@ -209,6 +209,14 @@ body {
     cursor: pointer; letter-spacing: 0.3px;
 }
 .upload-btn:active { background: var(--gold); color: var(--big-rivers-blue); }
+.src-row { display: flex; gap: 10px; width: 100%; max-width: 480px; margin: 0 0 14px; }
+.src-btn {
+    flex: 1; padding: 14px 0; border-radius: 14px; font-size: 15px; font-weight: 800;
+    letter-spacing: 0.2px; cursor: pointer; border: 2px solid transparent;
+}
+.src-btn.cam  { background: var(--sky-blue-web); color: white; }
+.src-btn.file { background: rgba(255,255,255,0.10); color: var(--gold); border-color: var(--gold); }
+.src-btn:active { transform: scale(0.97); opacity: 0.85; }
 
 /* glass data card */
 .card {
@@ -467,7 +475,10 @@ input[type=file] { display: none; }
   </div>
   <div class="filename" id="filename"></div>
   <div class="shot-tip" id="shotTip"></div>
-  <button class="upload-btn" onclick="uploadPhotos()">📁 Add from files</button>
+  <div class="src-row">
+    <button class="src-btn cam" onclick="takePhoto()">📷 Take photo</button>
+    <button class="src-btn file" onclick="uploadPhotos()">📁 From device</button>
+  </div>
 
   <div id="shotCard" style="width:100%;display:flex;justify-content:center;"></div>
 </div>
@@ -585,7 +596,7 @@ input[type=file] { display: none; }
 
 <div class="toast" id="toast"></div>
 <input type="file" id="fileInput" accept="image/*" capture="environment">
-<input type="file" id="uploadInput" accept="image/*" multiple>
+<input type="file" id="uploadInput" accept="image/*,.jpg,.jpeg,.png,.heic,.heif,.webp" multiple>
 <input type="file" id="restoreInput" accept=".zip,application/zip">
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
