@@ -478,7 +478,7 @@ input[type=file] { display: none; }
 .m-res { display: flex; align-items: center; gap: 8px; padding: 7px 0; border-top: 1px solid rgba(255,255,255,0.12); font-size: 14px; }
 .m-res .what { flex: 1; font-variant-numeric: tabular-nums; }
 .m-res .what small { color: rgba(255,255,255,0.6); }
-.conf { font-weight: 800; padding: 2px 8px; border-radius: 10px; font-size: 12.5px; }
+.conf { font-weight: 800; padding: 2px 8px; border-radius: 10px; font-size: 12.5px; white-space: nowrap; display: inline-block; }
 .conf.hi { background: rgba(52,199,89,0.25); color: #6ee38f; }
 .conf.md { background: rgba(241,180,52,0.25); color: var(--gold); }
 .conf.lo { background: rgba(255,69,58,0.25); color: #ff8a80; }
@@ -488,6 +488,15 @@ input[type=file] { display: none; }
 }
 .measure-btn:active { background: var(--gold); color: var(--big-rivers-blue); }
 .est-line { font-size: 12.5px; color: rgba(255,255,255,0.8); }
+.ab-row { display: grid; grid-template-columns: 74px 1fr; gap: 4px 10px; align-items: center; padding: 8px 0; border-top: 1px solid rgba(255,255,255,0.12); }
+.ab-row:first-of-type { border-top: none; }
+.ab-lab { display: flex; flex-direction: column; font-size: 15px; line-height: 1.15; }
+.ab-lab small { font-size: 11px; color: rgba(255,255,255,0.6); font-weight: 600; }
+.ab-in { font-size: 20px !important; font-weight: 700; color: white; background: rgba(255,255,255,0.12); border: 1px solid rgba(255,255,255,0.35);
+         border-radius: 12px; padding: 10px 12px; width: 100%; outline: none; }
+.ab-in:focus { border-color: var(--gold); background: rgba(255,255,255,0.18); }
+.ab-out { grid-column: 2; font-size: 12.5px; color: rgba(255,255,255,0.8); min-height: 14px; }
+.ab-out b { color: var(--gold); }
 
 /* toast */
 .toast {
@@ -590,7 +599,7 @@ input[type=file] { display: none; }
           <input id="inCrew" autocomplete="off" placeholder="Name">
         </div>
         <div class="field">
-          <label for="inRim">Rim elevation (ft)</label>
+          <label for="inRim">As-built rim elevation (ft)</label>
           <input id="inRim" class="mono" inputmode="decimal" autocomplete="off" placeholder="optional">
         </div>
         <div class="field full">
@@ -617,14 +626,14 @@ input[type=file] { display: none; }
     </div>
 
     <div class="card" style="animation:none">
-      <div class="card-title">Pipe records (LandXML)</div>
+      <div class="card-title">Design reference (LandXML)</div>
       <div id="recStatus" class="derived">No records loaded.</div>
       <div id="recLink" style="margin-top:8px"></div>
       <div class="btn-row" style="margin-top:10px">
         <button class="big-btn blue" style="padding:12px 0" onclick="$('xmlInput').click()">📄 Load XML</button>
         <button class="big-btn" style="padding:12px 0;background:rgba(255,255,255,0.12);color:white" onclick="linkNearest()">📍 Nearest by GPS</button>
       </div>
-      <div class="derived" style="margin-top:8px">Civil 3D pipe network export. Coordinates: Ramsey County, NAD83, US ft (N E order). Record values never overwrite what you typed.</div>
+      <div class="derived" style="margin-top:8px">Civil 3D design pipe network — used to identify pipes (size, material, direction). Your field measurements are the as-built record; design never overwrites them. Coordinates: Ramsey County, NAD83, US ft (N E).</div>
     </div>
 
     <div class="card" style="animation:none" id="tableCard">
@@ -704,8 +713,8 @@ const DECLINATION = -5.35;
 /* ── VERSION BADGE ─────────────────────────────────────────────────────────
    Bump APP_VERSION on every push. Each version shows its own sci-fi emoji,
    so a glance at the top-right corner tells you the new build is live.     */
-const APP_VERSION = "1.9";
-const APP_BUILD   = "2026-12-19 09:55";
+const APP_VERSION = "2.0";
+const APP_BUILD   = "2026-12-19 11:45";
 const VERSION_EMOJI = ["🚀","🛸","👽","🤖","🪐","👾","🛰️","☄️","🌌","🔭","🧑‍🚀","🌠"];
 function versionEmoji() {
   const [maj, min] = APP_VERSION.split(".").map(Number);
@@ -780,6 +789,30 @@ function num(str) {
   return Number.isFinite(n) ? n : NaN;
 }
 function r2(x) { return Math.round(x * 100) / 100; }
+/* Depth from a tape or rod reading. Accepts decimal feet (12.11) or
+   feet-inches: 12'1 1/4"  12' 1.25  12 1 1/4  12-1-1/4  12'1"  12 1/4 (= 12 ft ¼ in).
+   Returns feet, null for empty, NaN when it can't be read.                 */
+function parseFtIn(str) {
+  const UF = { "¼": " 1/4", "½": " 1/2", "¾": " 3/4", "⅛": " 1/8", "⅜": " 3/8", "⅝": " 5/8", "⅞": " 7/8" };
+  const s = String(str == null ? "" : str).trim().replace(/[′’]/g, "'").replace(/[″”]/g, '"').replace(/,/g, "")
+    .replace(/[¼½¾⅛⅜⅝⅞]/g, c => UF[c]).replace(/\s+/g, " ").trim();
+  if (s === "") return null;
+  if (/^-?\d*\.?\d+$/.test(s)) return Number(s);
+  const dec = /^(\d*\.\d+|\d+)\s*(?:'|ft|feet)$/i.exec(s);        // 7.5ft, 7.5'
+  if (dec) return Number(dec[1]);
+  const m = /^(\d+)\s*(?:'|ft)?\s*[- ]?\s*(\d+(?:\.\d+)?)?\s*[- ]?\s*(?:(\d+)\s*\/\s*(\d+))?\s*(?:"|in)?$/i.exec(s);
+  if (!m || (!/['\s-]|ft/i.test(s))) return NaN;
+  const ft = Number(m[1]), inch = m[2] ? Number(m[2]) : 0, fr = m[3] ? Number(m[3]) / Number(m[4]) : 0;
+  if (m[4] && (Number(m[4]) === 0 || Number(m[3]) >= Number(m[4]))) return NaN;
+  if (inch + fr >= 12) return NaN;
+  return ft + (inch + fr) / 12;
+}
+function ftInText(ft) {             // 12.11 → 12′ 1⅜″ (nearest 1/8″)
+  if (ft == null || !Number.isFinite(ft)) return "";
+  let e = Math.round(Math.abs(ft) * 96), f = Math.floor(e / 96), r = e - f * 96, i = Math.floor(r / 8), k = r - i * 8;
+  const FR = ["", "⅛", "¼", "⅜", "½", "⅝", "¾", "⅞"];
+  return `${ft < 0 ? "-" : ""}${f}′ ${i}${FR[k]}″`;
+}
 function f2(x) { return (x == null || !Number.isFinite(x)) ? "" : x.toFixed(2); }
 
 /* Store what the user typed (src) and derive the other value from the rim.
@@ -995,12 +1028,8 @@ function pipeCardHTML(i) {
             </select>
           </div>
           <div class="field">
-            <label for="pInv${i}">${invLabel()}</label>
-            <input id="pInv${i}" class="mono" inputmode="decimal" autocomplete="off" placeholder="${S.mode === "depth" ? "e.g. 7.66" : "e.g. 804.68"}" value="${invInputValue(p)}">
-          </div>
-          <div class="field full">
-            <div class="derived" id="pInvTxt${i}">${invDerivedText(p)}</div>
-            <div class="warnmsg" id="pInvWarn${i}">${invWarn(p)}</div>
+            <label>Invert (as-built)</label>
+            <div class="derived" id="pInvRO${i}" style="font-size:14px;padding-top:10px">${invReadOnly(p)}</div>
           </div>
           <div class="field full">
             <label for="pNote${i}">Pipe notes</label>
@@ -1029,15 +1058,138 @@ function wirePipeCard(i) {
   });
   $(`pMat${i}`).addEventListener("change", e => { p.mat = e.target.value; save(); if (linkedRecord()) refreshCards(); });
   $(`pFlow${i}`).addEventListener("change", e => { p.flow = e.target.value; save(); });
-  $(`pInv${i}`).addEventListener("input", e => {
-    const v = num(e.target.value);
-    if (Number.isNaN(v)) { $(`pInvWarn${i}`).textContent = "Numbers only, decimal feet (e.g. 7.66)"; return; }
-    setInvert(p, v);
-    $(`pInvTxt${i}`).innerHTML = invDerivedText(p);
-    $(`pInvWarn${i}`).textContent = invWarn(p);
-    save();
-  });
   $(`pNote${i}`).addEventListener("input", e => { p.note = e.target.value; save(); });
+}
+
+
+/* ═══════════════ AS-BUILT ENTRY (quick card) ═══════════════
+   One card for the field measurements that make the as-built record:
+   rim elevation, each pipe's invert (depth from rim or elevation), sump.
+   Enter jumps to the next box. Design (XML) values are shown beside each
+   one for reference only — they never fill these boxes.                    */
+function invReadOnly(p) {
+  if (p.src == null) return `<span class="miss">— enter in As-built card</span>`;
+  const d = p.depth != null ? `${f2(p.depth)} ft below rim` : "", e = p.elev != null ? `El ${f2(p.elev)}` : "";
+  return [d, e].filter(Boolean).join(" · ");
+}
+function diffClass(d) { const a = Math.abs(d); return a <= 0.10 ? "hi" : a <= 0.50 ? "md" : "lo"; }
+function sgn(d) { return (d > 0 ? "+" : d < 0 ? "−" : "±") + Math.abs(d).toFixed(2); }
+function datumOK() { const st = linkedRecord(); return !(st && S.rim != null && st.rim != null && Math.abs(S.rim - st.rim) > 20); }
+/* design value for row k ("rim", "bottom" or a pipe index) */
+function designRow(k, pairs) {
+  const st = linkedRecord(); if (!st) return null;
+  if (k === "rim") return { elev: st.rim };
+  if (k === "bottom") return { elev: st.sump, depth: st.rim != null && st.sump != null ? st.rim - st.sump : null };
+  const pr = (pairs || pairPipes())[k]; if (!pr || pr.r.inv == null) return pr ? { name: pr.r.name } : null;
+  return { name: pr.r.name, elev: pr.r.inv, depth: st.rim != null ? st.rim - pr.r.inv : null };
+}
+/* as-built minus design: elevation difference when possible, else depth */
+function diffRow(k, obj, pairs) {
+  const d = designRow(k, pairs); if (!d) return null;
+  if (k === "rim") return S.rim != null && d.elev != null ? { v: S.rim - d.elev, what: "rim" } : null;
+  if (obj.elev != null && d.elev != null && datumOK()) return { v: obj.elev - d.elev, what: "elev" };
+  if (obj.depth != null && d.depth != null) return { v: obj.depth - d.depth, what: "depth" };
+  return null;
+}
+function designLine(k, obj, pairs) {
+  const d = designRow(k, pairs); if (!d) return "";
+  const parts = [];
+  if (d.elev != null) parts.push(`design ${k === "rim" ? "rim" : k === "bottom" ? "sump" : "inv"} ${f2(d.elev)}`);
+  if (d.depth != null && k !== "rim") parts.push(`${f2(d.depth)} deep`);
+  const df = diffRow(k, obj, pairs);
+  const dtxt = df ? ` <span class="conf ${diffClass(df.v)}">${df.what === "depth" ? (df.v >= 0 ? "deeper " : "shallower ") + Math.abs(df.v).toFixed(2) : "Δ " + sgn(df.v)} ft</span>` : "";
+  return parts.length ? `📐 ${parts.join(" · ")}${dtxt}` : "";
+}
+function abRowHTML(id, label, sub, obj, k, pairs) {
+  const isRim = k === "rim";
+  const val = isRim ? (S.rim != null ? f2(S.rim) : "") : invInputValue(obj);
+  const ph = isRim ? "e.g. 182.31" : S.mode === "depth" ? "12.11 or 12'1 1/4\"" : "e.g. 170.20";
+  return `<div class="ab-row">
+      <div class="ab-lab"><b>${label}</b>${sub ? `<small>${sub}</small>` : ""}</div>
+      <input id="${id}" class="mono ab-in" inputmode="${isRim || S.mode === "elev" ? "decimal" : "text"}" enterkeyhint="next"
+        autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="${esc(ph)}" value="${esc(val)}">
+      <div class="ab-out" id="${id}Out">${abOutText(k, obj, pairs)}</div>
+    </div>`;
+}
+function abOutText(k, obj, pairs) {
+  if (k === "rim") {
+    const dl = designLine("rim", null, pairs);
+    return (S.rim == null ? `<span class="miss">as-built rim — needed for elevations</span>` : "") + (dl ? `<div>${dl}</div>` : "") +
+      (!datumOK() ? `<div class="warnmsg">⚠ ${Math.round(Math.abs(S.rim - linkedRecord().rim))} ft from design rim — different datum? Elevation differences hidden.</div>` : "");
+  }
+  let s = "";
+  if (obj.src != null) {
+    if (S.mode === "depth") s = obj.depth != null ? `${ftInText(obj.depth)}${obj.elev != null ? ` · <b>El ${f2(obj.elev)}</b>` : ""}` : `entered as El ${f2(obj.elev)} — add rim`;
+    else s = obj.elev != null ? `${obj.depth != null ? `<b>${f2(obj.depth)} ft</b> below rim (${ftInText(obj.depth)})` : "add rim for depth"}` : `entered as ${f2(obj.depth)} ft deep — add rim`;
+  }
+  const w = invWarn(obj), dl = designLine(k, obj, pairs);
+  return `${s}${w ? ` <span class="warnmsg">${w}</span>` : ""}${dl ? `<div>${dl}</div>` : ""}`;
+}
+function asBuiltCardHTML(anim) {
+  const pairs = linkedRecord() ? pairPipes() : [];
+  const rows = [abRowHTML("abRim", "Rim", "elevation", null, "rim", pairs)];
+  S.pipes.forEach((p, i) => {
+    const sub = [p.dir != null ? card8(p.dir) : "", p.size ? p.size + '"' : "", p.mat || ""].filter(Boolean).join(" ");
+    rows.push(abRowHTML(`abInv${i}`, `P${i + 1}`, sub, p, i, pairs));
+  });
+  rows.push(abRowHTML("abBot", "Sump", "bottom", S.bottom, "bottom", pairs));
+  return `<div class="card"${anim ? "" : ' style="animation:none"'} id="abCard">
+    <div class="card-title" style="display:flex;align-items:center;gap:8px">📏 As-built
+      <span style="flex:1"></span>
+      <span class="seg" style="padding:2px">
+        <button class="${S.mode === "depth" ? "on" : ""}" style="padding:5px 9px;font-size:12px" onclick="abMode('depth')">Depth from rim</button>
+        <button class="${S.mode === "elev" ? "on" : ""}" style="padding:5px 9px;font-size:12px" onclick="abMode('elev')">Elevation</button>
+      </span></div>
+    ${rows.join("")}
+    <div class="derived" style="margin-top:6px">${S.mode === "depth" ? "Tape/rod from rim: decimal feet (12.11) or feet-inches (12'1 1/4\"). Enter ↵ = next." : "Inverts as elevations (same datum as the rim). Enter ↵ = next."}
+      ${linkedRecord() ? " Design (XML) is shown for reference — as-built can differ." : ""}</div>
+  </div>`;
+}
+function abMode(m) {
+  S.mode = m; savePrefs(); save();
+  refreshCards();
+}
+function wireAsBuiltCard() {
+  const ids = ["abRim", ...S.pipes.map((_, i) => `abInv${i}`), "abBot"];
+  const objFor = id => id === "abBot" ? S.bottom : S.pipes[Number(id.slice(5))];
+  const keyFor = id => id === "abRim" ? "rim" : id === "abBot" ? "bottom" : Number(id.slice(5));
+  const refreshOuts = () => {
+    const pairs = linkedRecord() ? pairPipes() : [];
+    ids.forEach(id => { if ($(id + "Out")) $(id + "Out").innerHTML = abOutText(keyFor(id), id === "abRim" ? null : objFor(id), pairs); });
+    S.pipes.forEach((p, i) => { if ($(`pInvRO${i}`)) $(`pInvRO${i}`).innerHTML = invReadOnly(p); });
+    updateHeader();
+  };
+  ids.forEach((id, n) => {
+    const el = $(id); if (!el) return;
+    if (n === ids.length - 1) el.setAttribute("enterkeyhint", "done");
+    el.addEventListener("input", e => {
+      const raw = e.target.value;
+      if (id === "abRim") {
+        const v = num(raw);
+        if (Number.isNaN(v)) { $(id + "Out").innerHTML = `<span class="warnmsg">Numbers only (e.g. 182.31)</span>`; return; }
+        S.rim = v == null ? null : r2(v);
+        deriveAll(); save(); refreshOuts();
+        if ($("inRim")) $("inRim").value = S.rim != null ? f2(S.rim) : "";
+        return;
+      }
+      const v = S.mode === "depth" ? parseFtIn(raw) : num(raw);
+      if (Number.isNaN(v)) { $(id + "Out").innerHTML = `<span class="warnmsg">${S.mode === "depth" ? "Use 12.11 or 12'1 1/4\"" : "Numbers only (e.g. 170.20)"}</span>`; return; }
+      setInvert(objFor(id), v);
+      save(); refreshOuts();
+    });
+    el.addEventListener("keydown", e => {
+      if (e.key !== "Enter") return;
+      e.preventDefault();
+      const next = ids[n + 1] && $(ids[n + 1]);
+      if (next) { next.focus(); next.select && next.select(); next.scrollIntoView({ block: "center", behavior: "smooth" }); }
+      else el.blur();
+    });
+    // show the cleaned value once you leave the box (12'1 1/4" → 12.10)
+    el.addEventListener("blur", () => {
+      if (id === "abRim") { el.value = S.rim != null ? f2(S.rim) : ""; return; }
+      const o = objFor(id); if (o.src != null) el.value = invInputValue(o);
+    });
+  });
 }
 
 function refreshCards() {          // re-render, keeping scroll and focus position
@@ -1051,31 +1203,16 @@ function renderShotCard(sh, anim) {
   if (!sh.main) { box.innerHTML = ""; return; }
   const b = S.bottom;
   box.innerHTML = `<div style="width:100%;max-width:480px">
+      ${asBuiltCardHTML(anim)}
       ${recordCardHTML()}
       <button class="measure-btn" onclick="openMeasure()">📐 Measure pipe sizes on photo${S.photos.down ? "" : " (take photo first)"}</button>
-      <div class="card"${anim ? "" : ' style="animation:none"'}>
-        <div class="card-title">Structure bottom</div>
-        <div class="field">
-          <label for="bInv">${S.mode === "depth" ? "Bottom / sump — depth from rim (ft)" : "Bottom / sump — true elevation (ft)"}</label>
-          <input id="bInv" class="mono" inputmode="decimal" autocomplete="off" placeholder="optional" value="${invInputValue(b)}">
-          <div class="derived" id="bInvTxt">${invDerivedText(b)}</div>
-          <div class="warnmsg" id="bInvWarn">${invWarn(b)}</div>
-        </div>
-      </div>
       ${S.pipes.map((_, i) => pipeCardHTML(i)).join("")}
       <div class="btn-row" style="margin-top:12px">
         <button class="big-btn blue" onclick="mainPipeCount(1)">＋ Add pipe</button>
         ${S.pipes.length ? `<button class="big-btn red" onclick="mainPipeCount(-1)">− Remove Pipe ${S.pipes.length}</button>` : ""}
       </div>
     </div>`;
-  $("bInv").addEventListener("input", e => {
-    const v = num(e.target.value);
-    if (Number.isNaN(v)) { $("bInvWarn").textContent = "Numbers only, decimal feet"; return; }
-    setInvert(b, v);
-    $("bInvTxt").innerHTML = invDerivedText(b);
-    $("bInvWarn").textContent = invWarn(b);
-    save();
-  });
+  wireAsBuiltCard();
   S.pipes.forEach((_, i) => wirePipeCard(i));
 }
 async function mainPipeCount(d) {
@@ -1496,38 +1633,54 @@ function csvCell(v) {
 }
 function buildCSV() {
   const head = ["Structure","Item","Direction_deg","Direction","Size_in","Material","Flow",
-                "Invert_Depth_ft","Invert_Elev_ft","Entered_As","Rim_Elev_ft","Photos","Notes","Crew","Date",
+                "AsBuilt_Rim_Elev_ft","AsBuilt_Invert_Depth_ft","AsBuilt_Invert_Elev_ft","Entered_As","Photos","Notes","Crew","Date",
                 "Photo_Est_in","Photo_Est_Nominal_in","Photo_Est_Confidence_pct",
-                "Record_Structure","Record_Pipe","Record_Size_in","Record_Material","Record_Invert_Elev","Size_Check","Material_Check"];
-  const pairs = pairPipes();
+                "Design_Structure","Design_Pipe","Design_Rim_Elev_ft","Design_Size_in","Design_Material","Design_Invert_Elev_ft","Design_Invert_Depth_ft",
+                "Rim_Diff_ft","Invert_Elev_Diff_ft","Invert_Depth_Diff_ft","Size_vs_Design","Material_vs_Design"];
+  const st = linkedRecord(), pairs = st ? pairPipes() : [];
   const chk = v => v == null ? "" : v ? "MATCH" : "DIFFERS";
+  const dOK = datumOK();
+  const dif = (a, b) => a != null && b != null ? (a - b).toFixed(2) : "";
   const rows = [head];
   const base = { struct: safeStruct(), rim: f2(S.rim), crew: S.crew, date: S.date };
+  const dRim = st && st.rim != null ? f2(st.rim) : "";
+  const rimDiff = st && S.rim != null && st.rim != null ? (dOK ? (S.rim - st.rim).toFixed(2) : "CHECK DATUM") : "";
+  const entered = o => o.src === "depth" ? "Depth" : o.src === "elev" ? "Elevation" : "";
+  // Rim row — part of the as-built record
+  rows.push([base.struct, "Rim", "", "", "", "", "", base.rim, "", "", S.rim != null ? "Elevation" : "",
+    shots.filter(s => S.photos[s.key]).map(fileName).join(" | "), S.notes, base.crew, base.date, "", "", "",
+    st ? st.name : "", "", dRim, "", "", "", "", rimDiff, "", "", "", ""]);
   S.pipes.forEach((p, i) => {
     const files = shots.filter(s => (s.main || s.key === `p${i + 1}` || s.key === `p${i + 1}c`) && S.photos[s.key]).map(fileName).join(" | ");
+    const e = S.measure && estimatePipe(i);
+    const c = st && checkPipe(i, pairs), d = st ? designRow(i, pairs) : null;
     rows.push([base.struct, `Pipe ${i + 1}`, p.dir != null ? Math.round(p.dir) : "", p.dir != null ? card16(p.dir) : "",
-      p.size, p.mat, p.flow, f2(p.depth), f2(p.elev), p.src === "depth" ? "Depth" : p.src === "elev" ? "Elevation" : "",
-      base.rim, files, p.note, base.crew, base.date,
-      ...(() => { const e = S.measure && estimatePipe(i); return e ? [e.inches.toFixed(1), e.nom, e.conf] : ["", "", ""]; })(),
-      ...(() => { const st = linkedRecord(), c = st && checkPipe(i, pairs); return c ? [st.name, c.r.name, c.r.dia ?? "", c.r.mat || c.r.matRaw || "", f2(c.r.inv), chk(c.sizeOK), chk(c.matOK)] : [st ? st.name : "", "", "", "", "", "", ""]; })()]);
+      p.size, p.mat, p.flow, base.rim, f2(p.depth), f2(p.elev), entered(p), files, p.note, base.crew, base.date,
+      ...(e ? [e.inches.toFixed(1), e.nom, e.conf] : ["", "", ""]),
+      st ? st.name : "", c ? c.r.name : "", dRim, c && c.r.dia != null ? c.r.dia : "", c ? (c.r.mat || c.r.matRaw || "") : "",
+      d && d.elev != null ? f2(d.elev) : "", d && d.depth != null ? f2(d.depth) : "",
+      "", dOK ? dif(p.elev, d && d.elev) : (d && d.elev != null && p.elev != null ? "CHECK DATUM" : ""), dif(p.depth, d && d.depth),
+      c ? chk(c.sizeOK) : "", c ? chk(c.matOK) : ""]);
   });
-  const b = S.bottom;
-  if (b.src != null) {
-    rows.push([base.struct, "Bottom", "", "", "", "", "", f2(b.depth), f2(b.elev),
-      b.src === "depth" ? "Depth" : "Elevation", base.rim, "", "", base.crew, base.date]);
+  const b = S.bottom, db = st ? designRow("bottom") : null;
+  if (b.src != null || (db && db.elev != null)) {
+    rows.push([base.struct, "Sump", "", "", "", "", "", base.rim, f2(b.depth), f2(b.elev), entered(b), "", "", base.crew, base.date, "", "", "",
+      st ? st.name : "", "", dRim, "", "", db && db.elev != null ? f2(db.elev) : "", db && db.depth != null ? f2(db.depth) : "",
+      "", dOK ? dif(b.elev, db && db.elev) : "", dif(b.depth, db && db.depth), "", ""]);
   }
-  rows.push([base.struct, "Structure", "", "", "", "", "", "", "", "", base.rim,
-    shots.filter(s => s.pipe == null && S.photos[s.key]).map(fileName).join(" | "), S.notes, base.crew, base.date]);
   return "\uFEFF" + rows.map(r => r.map(csvCell).join(",")).join("\r\n") + "\r\n";
 }
 function buildSummary() {
   const L = [];
   L.push(`STRUCTURE ${safeStruct()}`);
   L.push(`Date ${S.date}   Crew ${S.crew || "-"}`);
-  L.push(`Rim elevation: ${S.rim != null ? f2(S.rim) + " ft" : "not entered"}`);
+  L.push(`AS-BUILT rim elevation: ${S.rim != null ? f2(S.rim) + " ft" : "not entered"}`);
   L.push(`Inverts entered as: ${S.mode === "depth" ? "depth from rim" : "true elevation"}`);
   const stRec = linkedRecord();
-  if (stRec) L.push(`Pipe record: ${stRec.name} (${S.rec.how}) from ${stRec.file} · N ${stRec.n.toFixed(2)} E ${stRec.e.toFixed(2)} (Ramsey County ft)`);
+  if (stRec) {
+    L.push(`DESIGN reference (XML, for identification only): ${stRec.name} (${S.rec.how}) from ${stRec.file} · N ${stRec.n.toFixed(2)} E ${stRec.e.toFixed(2)} (Ramsey County ft)`);
+    L.push(`  Design rim ${stRec.rim != null ? f2(stRec.rim) : "-"}${S.rim != null && stRec.rim != null ? `  (as-built − design = ${datumOK() ? (S.rim - stRec.rim).toFixed(2) + " ft" : "CHECK DATUM"})` : ""}`);
+  }
   L.push("");
   L.push("PIPE  DIR        SIZE   MAT     FLOW  DEPTH(ft)  ELEV(ft)");
   S.pipes.forEach((p, i) => {
@@ -1536,6 +1689,8 @@ function buildSummary() {
       (p.mat || "-").padEnd(8), (p.flow || "-").padEnd(6), (f2(p.depth) || "-").padStart(9), "  ",
       (f2(p.elev) || "-").padStart(8)].join(""));
     if (p.note) L.push(`      Note: ${p.note}`);
+    const d = stRec ? designRow(i) : null, c = stRec ? checkPipe(i) : null;
+    if (c) L.push(`      Design ${c.r.name}: ${c.r.dia != null ? c.r.dia + '"' : "?"} ${c.r.mat || c.r.matRaw || ""}${d && d.elev != null ? `, inv ${f2(d.elev)}` : ""}${(() => { const df = diffRow(i, p); return df ? `  (as-built ${df.what === "depth" ? "depth" : "elev"} − design = ${df.v.toFixed(2)} ft)` : ""; })()}`);
   });
   if (S.bottom.src != null) L.push(`BOTTOM${"".padEnd(32)}${(f2(S.bottom.depth) || "-").padStart(9)}  ${(f2(S.bottom.elev) || "-").padStart(8)}`);
   if (S.notes) { L.push(""); L.push("Notes: " + S.notes); }
@@ -2071,12 +2226,13 @@ function checkPipe(i, pairs) {
   return { r, how: pr.how, sizeOK, matOK, photoOK, est: e };
 }
 
-/* Fill only EMPTY field values from the record (never overwrites). */
+/* Design (XML) helps IDENTIFY pipes: fills only empty direction, size,
+   material and flow. Rim, inverts and sump are as-built measurements and are
+   never filled from the design.                                             */
 function fillFromRecord() {
   const st = linkedRecord(); if (!st) return 0;
   const recs = recordPipesFor(st);
   let changed = 0;
-  if (S.rim == null && st.rim != null) { S.rim = r2(st.rim); changed++; }
   while (S.pipes.length < recs.length && S.pipes.length < 12) S.pipes.push(newPipe());
   const pairs = pairPipes(), used = new Set(pairs.filter(Boolean).map(x => x.r.name));
   const free = recs.filter(r => !used.has(r.name));
@@ -2089,10 +2245,7 @@ function fillFromRecord() {
     if (!p.size && r.dia != null) { p.size = String(Math.round(r.dia * 100) / 100); changed++; }
     if (!p.mat && r.mat) { p.mat = r.mat; changed++; }
     if (!p.flow) { p.flow = r.out ? "OUT" : "IN"; changed++; }
-    if (p.src == null && r.inv != null) { p.src = "elev"; p.elev = r2(r.inv); derive(p); changed++; }
   });
-  if (S.bottom.src == null && st.sump != null) { S.bottom.src = "elev"; S.bottom.elev = r2(st.sump); derive(S.bottom); changed++; }
-  deriveAll();
   save();
   return changed;
 }
@@ -2172,35 +2325,36 @@ $("xmlInput").addEventListener("change", async e => {
 function recordCardHTML() {
   const st = linkedRecord();
   if (!GIS) return "";
-  if (!st) return `<div class="card" style="animation:none;margin-bottom:12px"><div class="card-title">Pipe record</div>
-     <div class="derived">Not linked to a record. Open ☰ Data → Pipe records to link by number or GPS.</div></div>`;
+  if (!st) return `<div class="card" style="animation:none;margin-bottom:12px"><div class="card-title">Design reference (XML)</div>
+     <div class="derived">Not linked to a design structure. Open ☰ Data → Design reference to link by number or GPS.</div></div>`;
   const recs = recordPipesFor(st), pairs = pairPipes();
   const usedBy = {}; pairs.forEach((pr, i) => { if (pr) usedBy[pr.r.name] = i; });
   const rows = recs.map(r => `<tr><td><b>${esc(shortPipe(r.name))}</b>${usedBy[r.name] != null ? ` <span class="cam-dot">→P${usedBy[r.name] + 1}</span>` : ""}</td>
       <td>${fmtBearing(r.bearing)}</td><td>${r.dia != null ? r.dia + '"' : "—"}${r.perforated ? " perf" : ""}</td><td>${esc(r.mat || r.matRaw || "—")}${r.conflict ? ` <span title="${esc(r.conflict)}">⚠</span>` : ""}</td>
       <td class="num mono">${r.inv != null ? f2(r.inv) : "—"}</td><td>${r.out ? "to" : "from"} ${esc(r.other)}${r.otherFound ? "" : " ⚠"}</td></tr>`).join("");
   return `<div class="card" style="animation:none;margin-bottom:12px">
-    <div class="card-title">Pipe record · ${esc(st.base || st.name)} ${esc(st.net ? "· " + st.net : "")}</div>
+    <div class="card-title">Design (XML) · ${esc(st.base || st.name)} ${esc(st.net ? "· " + st.net : "")}</div>
     <div class="derived">${esc(st.desc)} · Rim ${st.rim != null ? f2(st.rim) : "—"} · Sump ${st.sump != null ? f2(st.sump) : "—"} · N ${st.n.toFixed(2)} E ${st.e.toFixed(2)}
       ${gpsCache ? (() => { const me = PROJ.toNE(gpsCache.lat, gpsCache.lon), d = Math.hypot(me.e - st.e, me.n - st.n); return ` · you are ${d < 1000 ? Math.round(d) + " ft" : (d / 5280).toFixed(1) + " mi"} away${d > 300 ? ' <span class="warnmsg">— check this is the right structure</span>' : ""}`; })() : ""}</div>
-    ${S.rim != null && st.rim != null && Math.abs(S.rim - st.rim) > 20 ? `<div class="warnmsg">⚠ Your rim ${f2(S.rim)} vs record ${f2(st.rim)} — ${Math.round(Math.abs(S.rim - st.rim))} ft apart. Different datums? Don't mix city datum and NAVD88.</div>` : ""}
+    ${S.rim != null && st.rim != null && Math.abs(S.rim - st.rim) > 20 ? `<div class="warnmsg">⚠ Your as-built rim ${f2(S.rim)} vs design ${f2(st.rim)} — ${Math.round(Math.abs(S.rim - st.rim))} ft apart. Different datums? Don't mix city datum and NAVD88.</div>` : ""}
     <table class="ptable" style="margin-top:6px"><tr><th>Pipe</th><th>Dir</th><th>Size</th><th>Mat</th><th class="num">Inv El</th><th>Other end</th></tr>${rows || `<tr><td colspan="6" class="miss">No pipes in the record</td></tr>`}</table>
-    <button class="big-btn blue" style="margin-top:10px;padding:12px 0" onclick="doFillFromRecord()">⬇ Fill empty fields from record</button>
+    <button class="big-btn blue" style="margin-top:10px;padding:12px 0" onclick="doFillFromRecord()">⬇ Use design to identify pipes</button>
+    <div class="derived" style="margin-top:4px">Fills empty direction, size, material and flow only. Rim, inverts and sump stay as your field measurements.</div>
     ${recs.filter(r => r.conflict).map(r => `<div class="derived">⚠ ${esc(shortPipe(r.name))}: ${esc(r.conflict)}</div>`).join("")}
-    <div class="derived" style="margin-top:6px">Directions are true north from the structure toward the other end. Inverts are in the record's datum.</div>
+    <div class="derived" style="margin-top:6px">Design reference only — construction can change things, so as-built may differ. Directions are true north from the structure toward the other end.</div>
   </div>`;
 }
 function doFillFromRecord() {
   const n = fillFromRecord();
   renderShotCard(shots[S.index], false); updateHeader();
-  toast(n ? `Filled ${n} empty field${n > 1 ? "s" : ""} from the record` : "Nothing to fill — your entries were kept");
+  toast(n ? `Filled ${n} empty pipe field${n > 1 ? "s" : ""} from the design` : "Nothing to fill — your entries were kept");
 }
 function recordCheckHTML(i, pairs) {
   if (!linkedRecord()) return "";
   const c = checkPipe(i, pairs);
-  if (!c) return `<div class="field full"><div class="est-line">📄 Record: <span class="miss">no match — set the direction or fill from record</span></div></div>`;
+  if (!c) return `<div class="field full"><div class="est-line">📄 Design: <span class="miss">no match — set the direction, or use design to identify pipes</span></div></div>`;
   const mark = ok => ok == null ? "" : ok ? ' <b style="color:#6ee38f">✓</b>' : ' <b style="color:#ff8a80">⚠</b>';
-  return `<div class="field full"><div class="est-line">📄 Record ${esc(shortPipe(c.r.name))} (${esc(c.how)}): ${c.r.dia != null ? c.r.dia + '"' : "?"}${mark(c.sizeOK)} ${esc(c.r.mat || "?")}${mark(c.matOK)}
+  return `<div class="field full"><div class="est-line">📄 Design ${esc(shortPipe(c.r.name))} (${esc(c.how)}): ${c.r.dia != null ? c.r.dia + '"' : "?"}${mark(c.sizeOK)} ${esc(c.r.mat || "?")}${mark(c.matOK)}
     ${c.photoOK != null ? ` · photo est ${c.est.nom}"${mark(c.photoOK)}` : ""}</div></div>`;
 }
 
@@ -2870,7 +3024,7 @@ function pipeSummary(p, i) {
   const e = S.measure && estimatePipe(i);
   if (e) bits.push(`[est ${e.inches.toFixed(1)}" → ${e.nom}" · ${e.conf}%]`);
   const c = linkedRecord() && checkPipe(i);
-  if (c) bits.push(`rec ${c.r.dia != null ? c.r.dia + '"' : "?"} ${c.r.mat || ""}${c.sizeOK === false || c.matOK === false ? " ≠" : c.sizeOK || c.matOK ? " ✓" : ""}`);
+  if (c) bits.push(`design ${c.r.dia != null ? c.r.dia + '"' : "?"} ${c.r.mat || ""}${c.sizeOK === false || c.matOK === false ? " ≠" : c.sizeOK || c.matOK ? " ✓" : ""}`);
   return bits.join("  ");
 }
 async function renderLabeled(sh, blob) {
