@@ -633,6 +633,9 @@ input[type=file] { display: none; }
         <button class="big-btn blue" style="padding:12px 0" onclick="$('xmlInput').click()">📄 Load XML</button>
         <button class="big-btn" style="padding:12px 0;background:rgba(255,255,255,0.12);color:white" onclick="linkNearest()">📍 Nearest by GPS</button>
       </div>
+      <div class="btn-row" style="margin-top:8px">
+        <button class="big-btn gold" style="padding:12px 0" onclick="openMap()">🗺 Pick on map</button>
+      </div>
       <div class="derived" style="margin-top:8px">Civil 3D design pipe network — used to identify pipes (size, material, direction). Your field measurements are the as-built record; design never overwrites them. Coordinates: Ramsey County, NAD83, US ft (N E).</div>
     </div>
 
@@ -690,6 +693,18 @@ input[type=file] { display: none; }
   <div class="m-panel" id="mPanel"></div>
 </div>
 
+<!-- MAP -->
+<div class="measure-overlay" id="mapOverlay">
+  <div class="m-top">
+    <b style="flex:1;font-size:16px">🗺 Pick the structure</b>
+    <button class="mini-btn" style="height:34px" onclick="mapLocate()">⌖ Me</button>
+    <button class="mini-btn" style="height:34px;background:rgba(255,255,255,0.15)" id="mapBaseBtn" onclick="mapToggleBase()">🗺 Streets on</button>
+    <button class="close-x" onclick="closeMap()">✕</button>
+  </div>
+  <div class="m-stage" id="mapStage"><canvas id="mapCanvas" style="position:absolute;inset:0;width:100%;height:100%;touch-action:none;display:block"></canvas></div>
+  <div class="m-panel" id="mapPanel"></div>
+</div>
+
 <div class="toast" id="toast"></div>
 <input type="file" id="fileInput" accept="image/*" capture="environment">
 <input type="file" id="uploadInput" accept="image/*,.jpg,.jpeg,.png,.heic,.heif,.webp" multiple>
@@ -713,8 +728,8 @@ const DECLINATION = -5.35;
 /* ── VERSION BADGE ─────────────────────────────────────────────────────────
    Bump APP_VERSION on every push. Each version shows its own sci-fi emoji,
    so a glance at the top-right corner tells you the new build is live.     */
-const APP_VERSION = "2.0";
-const APP_BUILD   = "2026-12-19 11:45";
+const APP_VERSION = "2.1";
+const APP_BUILD   = "2026-12-19 12:10";
 const VERSION_EMOJI = ["🚀","🛸","👽","🤖","🪐","👾","🛰️","☄️","🌌","🔭","🧑‍🚀","🌠"];
 function versionEmoji() {
   const [maj, min] = APP_VERSION.split(".").map(Number);
@@ -2326,7 +2341,8 @@ function recordCardHTML() {
   const st = linkedRecord();
   if (!GIS) return "";
   if (!st) return `<div class="card" style="animation:none;margin-bottom:12px"><div class="card-title">Design reference (XML)</div>
-     <div class="derived">Not linked to a design structure. Open ☰ Data → Design reference to link by number or GPS.</div></div>`;
+     <div class="derived">Not linked to a design structure.</div>
+     <button class="big-btn gold" style="margin-top:8px;padding:12px 0" onclick="openMap()">🗺 Pick the structure on the map</button></div>`;
   const recs = recordPipesFor(st), pairs = pairPipes();
   const usedBy = {}; pairs.forEach((pr, i) => { if (pr) usedBy[pr.r.name] = i; });
   const rows = recs.map(r => `<tr><td><b>${esc(shortPipe(r.name))}</b>${usedBy[r.name] != null ? ` <span class="cam-dot">→P${usedBy[r.name] + 1}</span>` : ""}</td>
@@ -2338,7 +2354,10 @@ function recordCardHTML() {
       ${gpsCache ? (() => { const me = PROJ.toNE(gpsCache.lat, gpsCache.lon), d = Math.hypot(me.e - st.e, me.n - st.n); return ` · you are ${d < 1000 ? Math.round(d) + " ft" : (d / 5280).toFixed(1) + " mi"} away${d > 300 ? ' <span class="warnmsg">— check this is the right structure</span>' : ""}`; })() : ""}</div>
     ${S.rim != null && st.rim != null && Math.abs(S.rim - st.rim) > 20 ? `<div class="warnmsg">⚠ Your as-built rim ${f2(S.rim)} vs design ${f2(st.rim)} — ${Math.round(Math.abs(S.rim - st.rim))} ft apart. Different datums? Don't mix city datum and NAVD88.</div>` : ""}
     <table class="ptable" style="margin-top:6px"><tr><th>Pipe</th><th>Dir</th><th>Size</th><th>Mat</th><th class="num">Inv El</th><th>Other end</th></tr>${rows || `<tr><td colspan="6" class="miss">No pipes in the record</td></tr>`}</table>
-    <button class="big-btn blue" style="margin-top:10px;padding:12px 0" onclick="doFillFromRecord()">⬇ Use design to identify pipes</button>
+    <div class="btn-row" style="margin-top:10px">
+      <button class="big-btn blue" style="padding:12px 0" onclick="doFillFromRecord()">⬇ Use design to identify pipes</button>
+      <button class="big-btn" style="padding:12px 0;flex:0 0 30%;background:rgba(241,180,52,0.9);color:#071D49" onclick="openMap()">🗺 Map</button>
+    </div>
     <div class="derived" style="margin-top:4px">Fills empty direction, size, material and flow only. Rim, inverts and sump stay as your field measurements.</div>
     ${recs.filter(r => r.conflict).map(r => `<div class="derived">⚠ ${esc(shortPipe(r.name))}: ${esc(r.conflict)}</div>`).join("")}
     <div class="derived" style="margin-top:6px">Design reference only — construction can change things, so as-built may differ. Directions are true north from the structure toward the other end.</div>
@@ -2357,6 +2376,255 @@ function recordCheckHTML(i, pairs) {
   return `<div class="field full"><div class="est-line">📄 Design ${esc(shortPipe(c.r.name))} (${esc(c.how)}): ${c.r.dia != null ? c.r.dia + '"' : "?"}${mark(c.sizeOK)} ${esc(c.r.mat || "?")}${mark(c.matOK)}
     ${c.photoOK != null ? ` · photo est ${c.est.nom}"${mark(c.photoOK)}` : ""}</div></div>`;
 }
+
+/* ═══════════════ 🗺 MAP — pick the structure ═══════════════
+   Design structures (from the XML) on a map with your GPS position.
+   When structures are too close for GPS to tell apart, you pick by sight.
+   Web Mercator view; optional OpenStreetMap street tiles (online only).    */
+const MAPV = { open: false, lat: 44.95, lon: -93.1, z: 18, sel: null, base: true, done: new Set(), pointers: new Map(), mode: null };
+const TILE = 256, OSM = "https://tile.openstreetmap.org/";
+const tiles = new Map();
+const mc = () => $("mapCanvas");
+function wmX(lon, z) { return (lon + 180) / 360 * TILE * Math.pow(2, z); }
+function wmY(lat, z) { const s = Math.sin(lat * Math.PI / 180); return (0.5 - Math.log((1 + s) / (1 - s)) / (4 * Math.PI)) * TILE * Math.pow(2, z); }
+function wmLon(x, z) { return x / (TILE * Math.pow(2, z)) * 360 - 180; }
+function wmLat(y, z) { const n = Math.PI - 2 * Math.PI * y / (TILE * Math.pow(2, z)); return 180 / Math.PI * Math.atan(Math.sinh(n)); }
+function mapSize() { const r = $("mapStage").getBoundingClientRect(); return { w: r.width, h: r.height }; }
+function toPx(lat, lon) { const { w, h } = mapSize(); return [wmX(lon, MAPV.z) - wmX(MAPV.lon, MAPV.z) + w / 2, wmY(lat, MAPV.z) - wmY(MAPV.lat, MAPV.z) + h / 2]; }
+function fromPx(x, y) { const { w, h } = mapSize(); return { lon: wmLon(wmX(MAPV.lon, MAPV.z) + x - w / 2, MAPV.z), lat: wmLat(wmY(MAPV.lat, MAPV.z) + y - h / 2, MAPV.z) }; }
+function mPerPx(lat) { return 156543.03392 * Math.cos(lat * Math.PI / 180) / Math.pow(2, MAPV.z); }
+const netColor = n => /STR|STM|STORM/i.test(n || "") ? "#2fd5ff" : /SAN|SEW/i.test(n || "") ? "#34c759" : /WAT/i.test(n || "") ? "#64a0ff" : "#ffd60a";
+
+async function openMap() {
+  if (!GIS) { toast("Load the design XML first (☰ Data → Design reference)"); return; }
+  MAPV.open = true;
+  $("mapOverlay").classList.add("open");
+  try { const all = await sesAll(); MAPV.done = new Set(all.filter(s => s.rec && Object.keys(s.photos || {}).length).map(s => s.rec.name)); } catch (e) { MAPV.done = new Set(); }
+  const cur = linkedRecord();
+  const real = GIS.structs.filter(s => !s.dummy);
+  if (cur) { MAPV.lat = cur.lat; MAPV.lon = cur.lon; MAPV.z = 19; MAPV.sel = cur.name; }
+  else if (gpsCache && nearestRecords(gpsCache.lat, gpsCache.lon, 1).some(x => x.d < 2000)) { MAPV.lat = gpsCache.lat; MAPV.lon = gpsCache.lon; MAPV.z = 19; MAPV.sel = null; }
+  else mapFit(real);
+  requestAnimationFrame(() => { mapLayout(); mapDraw(); mapPanel(); });
+}
+function closeMap() { MAPV.open = false; $("mapOverlay").classList.remove("open"); }
+function mapFit(list) {
+  if (!list.length) return;
+  const la = list.map(s => s.lat), lo = list.map(s => s.lon);
+  MAPV.lat = (Math.min(...la) + Math.max(...la)) / 2; MAPV.lon = (Math.min(...lo) + Math.max(...lo)) / 2;
+  const { w, h } = mapSize();
+  for (let z = 20; z >= 10; z -= 0.25) {
+    const dx = wmX(Math.max(...lo), z) - wmX(Math.min(...lo), z), dy = wmY(Math.min(...la), z) - wmY(Math.max(...la), z);
+    if (dx < (w || 360) * 0.85 && dy < (h || 500) * 0.85) { MAPV.z = z; break; }
+  }
+}
+function mapLocate() {
+  if (!gpsCache) { toast("No GPS fix yet"); return; }
+  MAPV.lat = gpsCache.lat; MAPV.lon = gpsCache.lon; MAPV.z = Math.max(MAPV.z, 19); mapDraw();
+}
+function mapToggleBase() { MAPV.base = !MAPV.base; $("mapBaseBtn").textContent = MAPV.base ? "🗺 Streets on" : "🗺 Streets off"; mapDraw(); }
+function mapLayout() {
+  const { w, h } = mapSize(), dpr = window.devicePixelRatio || 1, c = mc();
+  c.width = Math.round(w * dpr); c.height = Math.round(h * dpr);
+}
+function getTile(z, x, y) {
+  const n = 1 << z; x = ((x % n) + n) % n; if (y < 0 || y >= n) return null;
+  const k = `${z}/${x}/${y}`;
+  let t = tiles.get(k);
+  if (!t) {
+    t = new Image(); t.crossOrigin = "anonymous"; t.ok = false;
+    t.onload = () => { t.ok = true; if (MAPV.open) mapDraw(); };
+    t.onerror = () => { t.bad = true; };
+    t.src = `${OSM}${k}.png`;
+    tiles.set(k, t);
+    if (tiles.size > 400) tiles.delete(tiles.keys().next().value);
+  }
+  return t;
+}
+function mapDraw() {
+  if (!MAPV.open || !GIS) return;
+  const c = mc(), ctx = c.getContext("2d"), dpr = window.devicePixelRatio || 1, { w, h } = mapSize();
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.fillStyle = "#0b1f45"; ctx.fillRect(0, 0, w, h);
+  // street tiles
+  if (MAPV.base && navigator.onLine !== false) {
+    const tz = Math.min(19, Math.max(0, Math.floor(MAPV.z))), sc = Math.pow(2, MAPV.z - tz), ts = TILE * sc;
+    const cx = wmX(MAPV.lon, tz), cy = wmY(MAPV.lat, tz);
+    const x0 = Math.floor((cx - w / 2 / sc) / TILE), x1 = Math.floor((cx + w / 2 / sc) / TILE);
+    const y0 = Math.floor((cy - h / 2 / sc) / TILE), y1 = Math.floor((cy + h / 2 / sc) / TILE);
+    ctx.save(); ctx.globalAlpha = 0.85;
+    for (let tx = x0; tx <= x1; tx++) for (let ty = y0; ty <= y1; ty++) {
+      const t = getTile(tz, tx, ty);
+      if (t && t.ok) ctx.drawImage(t, (tx * TILE - cx) * sc + w / 2, (ty * TILE - cy) * sc + h / 2, ts + 0.5, ts + 0.5);
+    }
+    ctx.restore();
+    ctx.fillStyle = "rgba(7,29,73,0.35)"; ctx.fillRect(0, 0, w, h);    // dim so the sewer layer stands out
+  }
+  const real = GIS.structs.filter(s => !s.dummy);
+  const byName = new Map(GIS.structs.map(s => [s.name, s]));
+  // pipes
+  ctx.lineCap = "round";
+  for (const p of GIS.pipes) {
+    const a = byName.get(p.start), b = byName.get(p.end);
+    if (!a || !b) continue;
+    const A = toPx(a.lat, a.lon), B = toPx(b.lat, b.lon);
+    if (Math.max(A[0], B[0]) < -50 || Math.min(A[0], B[0]) > w + 50 || Math.max(A[1], B[1]) < -50 || Math.min(A[1], B[1]) > h + 50) continue;
+    ctx.strokeStyle = "rgba(0,0,0,0.55)"; ctx.lineWidth = 5; ctx.beginPath(); ctx.moveTo(A[0], A[1]); ctx.lineTo(B[0], B[1]); ctx.stroke();
+    ctx.strokeStyle = netColor(a.net || b.net); ctx.lineWidth = MAPV.z >= 19 ? 3 : 2; ctx.stroke();
+    // flow arrow + size label when zoomed in
+    if (MAPV.z >= 19.5 && Math.hypot(B[0] - A[0], B[1] - A[1]) > 60) {
+      const mx = (A[0] + B[0]) / 2, my = (A[1] + B[1]) / 2, an = Math.atan2(B[1] - A[1], B[0] - A[0]);
+      ctx.save(); ctx.translate(mx, my); ctx.rotate(an);
+      ctx.fillStyle = "white"; ctx.beginPath(); ctx.moveTo(7, 0); ctx.lineTo(-4, -5); ctx.lineTo(-4, 5); ctx.fill();
+      ctx.rotate(Math.abs(an) > Math.PI / 2 ? Math.PI : 0);
+      ctx.font = "700 11px -apple-system,sans-serif"; ctx.textAlign = "center"; ctx.fillStyle = "white";
+      ctx.strokeStyle = "rgba(0,0,0,0.7)"; ctx.lineWidth = 3;
+      const txt = `${p.dia != null ? p.dia + '"' : ""} ${p.mat || ""}`.trim();
+      ctx.strokeText(txt, 0, -8); ctx.fillText(txt, 0, -8);
+      ctx.restore();
+    }
+  }
+  // your position
+  if (gpsCache) {
+    const P = toPx(gpsCache.lat, gpsCache.lon);
+    const rpx = (gpsCache.acc || 5) / mPerPx(gpsCache.lat);
+    ctx.fillStyle = "rgba(10,132,255,0.18)"; ctx.strokeStyle = "rgba(10,132,255,0.6)"; ctx.lineWidth = 1.5;
+    ctx.beginPath(); ctx.arc(P[0], P[1], Math.max(6, rpx), 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    if (heading != null) {
+      ctx.save(); ctx.translate(P[0], P[1]); ctx.rotate(heading * Math.PI / 180);
+      const g = ctx.createLinearGradient(0, 0, 0, -60); g.addColorStop(0, "rgba(10,132,255,0.55)"); g.addColorStop(1, "rgba(10,132,255,0)");
+      ctx.fillStyle = g; ctx.beginPath(); ctx.moveTo(0, 0); ctx.arc(0, 0, 60, -Math.PI / 2 - 0.45, -Math.PI / 2 + 0.45); ctx.fill(); ctx.restore();
+    }
+    ctx.fillStyle = "#0a84ff"; ctx.strokeStyle = "white"; ctx.lineWidth = 3;
+    ctx.beginPath(); ctx.arc(P[0], P[1], 7, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+  }
+  // structures
+  const showLabels = MAPV.z >= 18.5;
+  const pts = [];
+  for (const s of real) {
+    const P = toPx(s.lat, s.lon);
+    if (P[0] < -30 || P[0] > w + 30 || P[1] < -30 || P[1] > h + 30) continue;
+    pts.push([s, P]);
+  }
+  for (const [s, P] of pts) {
+    const sel = MAPV.sel === s.name, done = MAPV.done.has(s.name), cb = /\bCB\b|catch/i.test(s.desc), r = sel ? 11 : MAPV.z >= 19 ? 8 : 6;
+    ctx.lineWidth = sel ? 4 : 2.5; ctx.strokeStyle = sel ? "#F1B434" : "white"; ctx.fillStyle = netColor(s.net);
+    ctx.beginPath();
+    if (cb) ctx.rect(P[0] - r, P[1] - r, 2 * r, 2 * r); else ctx.arc(P[0], P[1], r, 0, Math.PI * 2);
+    ctx.fill(); ctx.stroke();
+    if (done) { ctx.fillStyle = "white"; ctx.font = `900 ${r + 3}px -apple-system,sans-serif`; ctx.textAlign = "center"; ctx.textBaseline = "middle"; ctx.fillText("✓", P[0], P[1] + 1); }
+    if (showLabels || sel) {
+      ctx.font = `${sel ? 800 : 700} ${sel ? 15 : 12}px -apple-system,sans-serif`; ctx.textAlign = "left"; ctx.textBaseline = "middle";
+      ctx.strokeStyle = "rgba(0,0,0,0.75)"; ctx.lineWidth = 3.5; ctx.fillStyle = sel ? "#F1B434" : "white";
+      const lbl = s.base || s.name;
+      ctx.strokeText(lbl, P[0] + r + 4, P[1]); ctx.fillText(lbl, P[0] + r + 4, P[1]);
+    }
+  }
+  // scale bar
+  const mpp = mPerPx(MAPV.lat), ftpp = mpp / FT_US, nice = [5, 10, 20, 25, 50, 100, 200, 250, 500, 1000, 2000];
+  const ft = nice.find(v => v / ftpp > 60) || 2000, len = ft / ftpp;
+  ctx.fillStyle = "rgba(7,29,73,0.8)"; ctx.fillRect(10, h - 34, len + 54, 24);
+  ctx.strokeStyle = "white"; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(16, h - 18); ctx.lineTo(16 + len, h - 18); ctx.moveTo(16, h - 24); ctx.lineTo(16, h - 12); ctx.moveTo(16 + len, h - 24); ctx.lineTo(16 + len, h - 12); ctx.stroke();
+  ctx.fillStyle = "white"; ctx.font = "700 11px -apple-system,sans-serif"; ctx.textAlign = "left"; ctx.textBaseline = "middle"; ctx.fillText(`${ft} ft`, 22 + len, h - 18);
+  // attribution (required by OpenStreetMap when tiles are shown)
+  if (MAPV.base) { ctx.font = "10px -apple-system,sans-serif"; ctx.textAlign = "right"; ctx.fillStyle = "rgba(255,255,255,0.85)"; ctx.fillText("© OpenStreetMap contributors", w - 6, h - 8); }
+}
+function mapPanel() {
+  const box = $("mapPanel");
+  const st = MAPV.sel && GIS.structs.find(s => s.name === MAPV.sel);
+  if (!st) {
+    box.innerHTML = `<div class="m-help"><b>Tap a structure</b> to select it. Pinch to zoom, drag to move. ✓ = already captured.
+      ${gpsCache ? ` GPS ±${Math.round((gpsCache.acc || 0) / FT_US)} ft.` : " No GPS yet."}</div>`;
+    return;
+  }
+  const recs = recordPipesFor(st);
+  let dist = "";
+  if (gpsCache) { const me = PROJ.toNE(gpsCache.lat, gpsCache.lon), d = Math.hypot(me.e - st.e, me.n - st.n); dist = ` · ${d < 1000 ? Math.round(d) + " ft" : (d / 5280).toFixed(1) + " mi"} from you`; }
+  const isCur = linkedRecord() && linkedRecord().name === st.name;
+  box.innerHTML = `
+    <div style="display:flex;align-items:baseline;gap:8px"><b style="font-size:20px;color:var(--gold)">${esc(st.base || st.name)}</b>
+      <span class="derived">${esc(st.desc)} · ${esc(st.net)}${dist}</span></div>
+    <div class="derived" style="margin:4px 0 8px">Design rim ${st.rim != null ? f2(st.rim) : "—"} · ${recs.length} pipe${recs.length === 1 ? "" : "s"}:
+      ${recs.map(r => `${fmtBearing(r.bearing)} ${r.dia != null ? r.dia + '"' : ""} ${esc(r.mat || "")}`).join(" · ") || "none"}
+      ${MAPV.done.has(st.name) ? '<br><span class="cam-dot">✓ already captured — open it from ☰ Data → Restore</span>' : ""}</div>
+    <div class="btn-row">
+      <button class="big-btn gold" style="padding:13px 0" onclick="mapStart()">${isCur ? "✓ Current structure — back" : "▶ Start this structure"}</button>
+    </div>`;
+}
+async function mapStart() {
+  const st = MAPV.sel && GIS.structs.find(s => s.name === MAPV.sel);
+  if (!st) return;
+  if (linkedRecord() && linkedRecord().name === st.name) { closeMap(); $("sheet").classList.remove("open"); return; }
+  if (S.started) readSheet();
+  const hasData = S.started && (Object.keys(S.photos).length || S.rim != null || S.bottom.src != null || S.pipes.some(p => p.src != null || p.size || p.mat || p.dir != null));
+  if (hasData) {
+    if (!confirm(`Start ${st.base}?\n\n${safeStruct()} stays saved on this phone (☰ Data → Restore).`)) return;
+    await newStructure(true);
+  }
+  S.struct = st.base || st.name;
+  S.rec = { name: st.name, file: st.file, how: "picked on map" };
+  const n = recordPipesFor(st).length;
+  if (n && S.pipes.every(p => p.src == null && !p.size && !p.mat && p.dir == null)) S.pipes = Array.from({ length: Math.min(12, n) }, newPipe);
+  S.started = true;
+  shots = buildShots();
+  save(); await saveSessionNow();
+  closeMap(); $("sheet").classList.remove("open");
+  S.index = shots.findIndex(s => s.main);
+  updateUI(true);
+  toast(`Started ${S.struct} — ${n} design pipe${n === 1 ? "" : "s"}. Tap "Use design to identify pipes" if you want them filled.`);
+}
+/* touch: tap = select · drag = pan · pinch = zoom · double tap = zoom in */
+(function mapInput() {
+  const c = mc(); let lastTap = 0;
+  const pos = e => { const r = c.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; };
+  c.addEventListener("pointerdown", e => {
+    c.setPointerCapture(e.pointerId); MAPV.pointers.set(e.pointerId, pos(e));
+    if (MAPV.pointers.size === 2) {
+      const [a, b] = [...MAPV.pointers.values()];
+      MAPV.mode = "pinch"; MAPV.pinch = { d0: Math.hypot(a[0] - b[0], a[1] - b[1]), z0: MAPV.z, mid: fromPx((a[0] + b[0]) / 2, (a[1] + b[1]) / 2) };
+    } else { MAPV.mode = "tap"; MAPV.start = pos(e); MAPV.last = pos(e); }
+  });
+  c.addEventListener("pointermove", e => {
+    if (!MAPV.pointers.has(e.pointerId)) return;
+    const p = pos(e); MAPV.pointers.set(e.pointerId, p);
+    if (MAPV.mode === "pinch" && MAPV.pointers.size === 2) {
+      const [a, b] = [...MAPV.pointers.values()], d = Math.hypot(a[0] - b[0], a[1] - b[1]);
+      MAPV.z = Math.max(12, Math.min(22, MAPV.pinch.z0 + Math.log2(d / MAPV.pinch.d0)));
+      // keep the pinch midpoint under the fingers
+      const m = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2], { w, h } = mapSize();
+      MAPV.lon = wmLon(wmX(MAPV.pinch.mid.lon, MAPV.z) - (m[0] - w / 2), MAPV.z);
+      MAPV.lat = wmLat(wmY(MAPV.pinch.mid.lat, MAPV.z) - (m[1] - h / 2), MAPV.z);
+      mapDraw(); return;
+    }
+    if (MAPV.mode === "tap" && Math.hypot(p[0] - MAPV.start[0], p[1] - MAPV.start[1]) > 8) MAPV.mode = "pan";
+    if (MAPV.mode === "pan") {
+      const { w, h } = mapSize();
+      MAPV.lon = wmLon(wmX(MAPV.lon, MAPV.z) - (p[0] - MAPV.last[0]), MAPV.z);
+      MAPV.lat = wmLat(wmY(MAPV.lat, MAPV.z) - (p[1] - MAPV.last[1]), MAPV.z);
+      MAPV.last = p; mapDraw();
+    }
+  });
+  const end = e => {
+    if (!MAPV.pointers.has(e.pointerId)) return;
+    const p = pos(e); MAPV.pointers.delete(e.pointerId);
+    if (MAPV.mode === "tap") {
+      const now = Date.now();
+      // nearest structure within 28 px of the tap
+      let best = null, bd = 28;
+      for (const s of GIS.structs) { if (s.dummy) continue; const P = toPx(s.lat, s.lon), d = Math.hypot(P[0] - p[0], P[1] - p[1]); if (d < bd) { bd = d; best = s; } }
+      if (best) { MAPV.sel = best.name; if (navigator.vibrate) navigator.vibrate(15); }
+      else if (now - lastTap < 300) {            // double tap on empty map = zoom in there
+        const ll = fromPx(p[0], p[1]); MAPV.z = Math.min(22, MAPV.z + 1); MAPV.lat = ll.lat; MAPV.lon = ll.lon;
+      } else MAPV.sel = null;
+      lastTap = now; mapDraw(); mapPanel();
+    }
+    if (MAPV.pointers.size === 0) MAPV.mode = null;
+    else if (MAPV.mode === "pinch") { MAPV.mode = "pan"; MAPV.last = [...MAPV.pointers.values()][0]; }
+  };
+  c.addEventListener("pointerup", end); c.addEventListener("pointercancel", end);
+  new ResizeObserver(() => { if (MAPV.open) { mapLayout(); mapDraw(); } }).observe($("mapStage"));
+  setInterval(() => { if (MAPV.open) { mapDraw(); if (!MAPV.sel) mapPanel(); } }, 2000);   // follow GPS
+})();
 
 /* ═══════════════ PIPE FINDING (optional, best-effort) ═══════════════ */
 /* Pipe opening detector — dark, roughly elliptical blobs that are darker
