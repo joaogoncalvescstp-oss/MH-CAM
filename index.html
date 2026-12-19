@@ -760,8 +760,8 @@ const DECLINATION = -5.35;
 /* ── VERSION BADGE ─────────────────────────────────────────────────────────
    Bump APP_VERSION on every push. Each version shows its own sci-fi emoji,
    so a glance at the top-right corner tells you the new build is live.     */
-const APP_VERSION = "3.1";
-const APP_BUILD   = "2026-12-19 16:05";
+const APP_VERSION = "3.2";
+const APP_BUILD   = "2026-12-19 16:20";
 const VERSION_EMOJI = ["🚀","🛸","👽","🤖","🪐","👾","🛰️","☄️","🌌","🔭","🧑‍🚀","🌠"];
 function versionEmoji() {
   const [maj, min] = APP_VERSION.split(".").map(Number);
@@ -2528,46 +2528,55 @@ function slideFit(ctx, txt, maxW, size, weight) {
    suit the photo). Everything else is in the Excel — the photo is there to
    help review that data set.                                                */
 const SLIDE_LONG = 1650, SLIDE_SHORT = 1275;      // 150 per inch on 11 × 8.5 in
-function drawCover(c, meta, items, logo) {
-  const W = SLIDE_LONG, H = SLIDE_SHORT, M = 90, F = (sz, w) => `${w || 400} ${sz}px "Red Hat Text", -apple-system, "Segoe UI", Roboto, sans-serif`;
-  c.fillStyle = "#fff"; c.fillRect(0, 0, W, H);
-  c.fillStyle = "#071D49"; c.fillRect(0, 0, W, 30); c.fillStyle = "#F1B434"; c.fillRect(0, 30, W, 8);
-  if (logo) { const h = 150, w = h * logo.width / logo.height; c.drawImage(logo, M - 16, 80, w, h); }
-  c.fillStyle = "#000"; c.textAlign = "right"; c.textBaseline = "alphabetic"; c.font = F(19);
-  REPORT_DEPT.split("\n").forEach((l, k) => c.fillText(l.trim(), W - M, 104 + k * 24));
-  // title block
-  c.textAlign = "left"; c.fillStyle = "#071D49";
-  slideFit(c, meta.title, W - 2 * M, 72, 700); c.fillText(meta.title, M, 420);
-  c.fillStyle = "#F1B434"; c.fillRect(M, 448, 220, 8);
-  c.fillStyle = "#000";
-  if (meta.job) { slideFit(c, meta.job, W - 2 * M, 44, 600); c.fillText(meta.job, M, 530); }
-  const dates = [...new Set(items.map(it => it.s.date))].sort(), dTxt = dates.length > 1 ? `${fmtDate(dates[0])} – ${fmtDate(dates[dates.length - 1])}` : fmtDate(dates[0]);
-  const info = [
-    ["Field date", dTxt],
-    ["Structures", `${items.length}`],
-    ["Report by", meta.by], ["Crew lead", meta.lead], ["Crew", meta.crew],
-    ["Instrument", meta.inst], ["Weather", meta.wx]
-  ].filter(r => r[1]);
-  let y = 610;
-  info.forEach(([k, v]) => { c.font = F(26, 700); c.fillStyle = "#555"; c.fillText(k, M, y); c.font = F(26); c.fillStyle = "#000"; c.fillText(v, M + 220, y, 560); y += 44; });
-  // structure index (right column)
-  const x0 = 900, colW = 150, rowH = 34, rows = Math.max(1, Math.floor((H - 190 - 600) / rowH) + 1);
-  c.font = F(22, 700); c.fillStyle = "#555"; c.fillText("Structure  ·  page", x0, 572);
-  const per = rows * 4;
-  items.slice(0, per).forEach((it, k) => {
-    const col = Math.floor(k / rows), row = k % rows, x = x0 + col * colW, yy = 610 + row * rowH;
-    c.font = F(21, 700); c.fillStyle = "#000"; c.fillText(it.name, x, yy, 92);
-    c.font = F(21); c.fillStyle = "#777"; c.textAlign = "right"; c.fillText(String(it.page), x + colW - 22, yy); c.textAlign = "left";
-  });
-  if (items.length > per) { c.font = F(20); c.fillStyle = "#777"; c.fillText(`+ ${items.length - per} more — pages follow structure order`, x0, 610 + rows * rowH); }
-  // footer note
-  c.fillStyle = "#4E95D9"; c.fillRect(M, H - 120, W - 2 * M, 3);
-  c.fillStyle = "#333"; c.font = F(19);
-  c.fillText("Photos are a visual reference for reviewing the Excel data set. Design (XML) values are reference only; field measurements are the as-built record.", M, H - 82, W - 2 * M);
-  c.fillText(`Generated ${new Date().toLocaleDateString()} · MH Capture v${APP_VERSION}`, M, H - 52);
+function wrapLines(c, txt, maxW) {
+  const out = []; let line = "";
+  for (const w of String(txt).split(/\s+/)) { const t = line ? line + " " + w : w; if (line && c.measureText(t).width > maxW) { out.push(line); line = w; } else line = t; }
+  if (line) out.push(line); return out;
 }
-function drawPhotoPage(c, sh, card, W, H) {        // full bleed: the page is cut to the photo + banner
+/* cover — portrait, same size as the photo pages */
+function drawCover(c, meta, items, logo, W, H) {
+  const M = Math.round(W * 0.07), u = W / 1100, F = (sz, w) => `${w || 400} ${Math.round(sz * u)}px "Red Hat Text", -apple-system, "Segoe UI", Roboto, sans-serif`;
+  c.fillStyle = "#fff"; c.fillRect(0, 0, W, H);
+  c.fillStyle = "#071D49"; c.fillRect(0, 0, W, 34 * u); c.fillStyle = "#F1B434"; c.fillRect(0, 34 * u, W, 9 * u);
+  if (logo) { const h = 120 * u, w = h * logo.width / logo.height; c.drawImage(logo, M - 12 * u, 84 * u, w, h); }
+  c.fillStyle = "#000"; c.textAlign = "right"; c.textBaseline = "alphabetic"; c.font = F(15);
+  REPORT_DEPT.split("\n").forEach((l, k) => c.fillText(l.trim(), W - M, 100 * u + k * 19 * u));
+  // title
+  let y = H * 0.27;
+  c.textAlign = "left"; c.fillStyle = "#071D49"; c.font = F(74, 700);
+  wrapLines(c, meta.title, W - 2 * M).forEach(l => { c.fillText(l, M, y); y += 84 * u; });
+  c.fillStyle = "#F1B434"; c.fillRect(M, y - 50 * u, 200 * u, 9 * u);
+  y += 30 * u;
+  c.fillStyle = "#000";
+  if (meta.job) { c.font = F(42, 600); wrapLines(c, meta.job, W - 2 * M).forEach(l => { c.fillText(l, M, y); y += 52 * u; }); }
+  y += 30 * u;
+  const dates = [...new Set(items.map(it => it.s.date))].sort(), dTxt = dates.length > 1 ? `${fmtDate(dates[0])} – ${fmtDate(dates[dates.length - 1])}` : fmtDate(dates[0]);
+  const info = [["Field date", dTxt], ["Structures", `${items.length}`], ["Report by", meta.by], ["Crew lead", meta.lead], ["Crew", meta.crew], ["Instrument", meta.inst], ["Weather", meta.wx]].filter(r => r[1]);
+  info.forEach(([k, v]) => { c.font = F(25, 700); c.fillStyle = "#555"; c.fillText(k, M, y); c.font = F(25); c.fillStyle = "#000"; c.fillText(v, M + 210 * u, y, W - 2 * M - 210 * u); y += 40 * u; });
+  // structure index
+  y += 34 * u;
+  c.font = F(21, 700); c.fillStyle = "#555"; c.fillText("Structure  ·  page", M, y); y += 36 * u;
+  const footTop = H - 150 * u, rowH = 32 * u, cols = 5, colW = (W - 2 * M) / cols;
+  const rows = Math.max(1, Math.floor((footTop - y) / rowH)), per = rows * cols;
+  items.slice(0, per).forEach((it, k) => {
+    const x = M + Math.floor(k / rows) * colW, yy = y + (k % rows) * rowH;
+    c.textAlign = "left"; c.font = F(20, 700); c.fillStyle = "#000"; c.fillText(it.name, x, yy, colW - 70 * u);
+    c.textAlign = "right"; c.font = F(20); c.fillStyle = "#777"; c.fillText(String(it.page), x + colW - 24 * u, yy);
+  });
+  c.textAlign = "left";
+  if (items.length > per) { c.font = F(19); c.fillStyle = "#777"; c.fillText(`+ ${items.length - per} more — pages follow structure order`, M, y + rows * rowH); }
+  // footer
+  c.fillStyle = "#4E95D9"; c.fillRect(M, footTop + 20 * u, W - 2 * M, 3 * u);
+  c.fillStyle = "#333"; c.font = F(17);
+  let fy = footTop + 56 * u;
+  wrapLines(c, "Photos are a visual reference for reviewing the Excel data set. Design (XML) values are reference only; field measurements are the as-built record.", W - 2 * M).forEach(l => { c.fillText(l, M, fy); fy += 24 * u; });
+  c.fillText(`Generated ${new Date().toLocaleDateString()} · MH Capture v${APP_VERSION}`, M, fy);
+}
+/* photo page: photo across the full width, banner under it, banner colour fills
+   any space left so every page is the same size with no white border          */
+function drawPhotoPage(c, sh, card, W, H) {
   const L = card.L, k = W / L.W;
+  c.fillStyle = "#071D49"; c.fillRect(0, 0, W, H);
   c.save(); c.scale(k, k);
   c.beginPath(); c.rect(0, 0, L.W, L.H + L.stripH); c.clip();
   paintLabeled(c, sh, L, card.draw);
@@ -2643,18 +2652,26 @@ async function buildSlides() {
         rpages.push({ bytes: new Uint8Array(await jb.arrayBuffer()), w, h });
       }
     };
-    await page(SLIDE_LONG, SLIDE_SHORT, (c, lg) => drawCover(c, meta, items, lg));
+    // pass 1: photos + layouts → one common portrait page size (11 in tall)
+    const prepared = [];
     for (let k = 0; k < items.length; k++) {
       S = items[k].s; shots = buildShots();
       const sh = shots.find(x => x.key === items[k].key); if (!sh) continue;
       const blob = await idbGet(pk(sh.key)).catch(() => null); if (!blob) continue;
-      const ph = await slidePhoto(blob, qual), L = labeledLayout(sh, ph.W, ph.H);
-      // page cut to the photo + banner (long side 11 in) — no white border
-      const ch = L.H + L.stripH, portrait = ch > L.W;
-      const w = portrait ? Math.round(SLIDE_LONG * L.W / ch) : SLIDE_LONG, h = portrait ? SLIDE_LONG : Math.round(SLIDE_LONG * ch / L.W);
+      const bm = await loadBitmap(blob), W0 = bm.width, H0 = bm.height; if (bm.close) bm.close();   // size only — photos are encoded one at a time below
+      prepared.push({ it: items[k], key: sh.key, blob, L: labeledLayout(sh, W0, H0) });
+    }
+    if (!prepared.length) { alert("The selected photos are not on this phone."); return; }
+    const tallest = Math.max(...prepared.map(p => (p.L.H + p.L.stripH) / p.L.W));
+    const PH = SLIDE_LONG, PW = Math.min(SLIDE_SHORT, Math.round(PH / tallest));   // portrait, matches the photo + banner ratio
+    await page(PW, PH, (c, lg) => drawCover(c, meta, items, lg, PW, PH));
+    for (let k = 0; k < prepared.length; k++) {
+      const { it, key, blob, L } = prepared[k];
+      S = it.s; shots = buildShots();
+      const sh = shots.find(x => x.key === key), ph = await slidePhoto(blob, qual);
       const im = doc ? doc.addJpeg(ph.bytes, ph.w, ph.h) : null;
-      await page(w, h, c => drawPhotoPage(c, sh, { L, draw: cc => cc.drawImage(doc ? im : ph.canvas, 0, 0, ph.W, ph.H) }, w, h));
-      if (items.length > 3) toast(`Slides: ${k + 1} / ${items.length} · ${safeStruct()}`);
+      await page(PW, PH, c => drawPhotoPage(c, sh, { L, draw: cc => cc.drawImage(doc ? im : ph.canvas, 0, 0, ph.W, ph.H) }, PW, PH));
+      if (prepared.length > 3) toast(`Slides: ${k + 1} / ${prepared.length} · ${safeStruct()}`);
     }
     S = keepS; shots = keepShots;
     const pdf = doc ? await writeVectorPDF(doc, vpages, meta.title) : jpegPDF(rpages, meta.title);
