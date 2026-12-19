@@ -760,8 +760,8 @@ const DECLINATION = -5.35;
 /* ── VERSION BADGE ─────────────────────────────────────────────────────────
    Bump APP_VERSION on every push. Each version shows its own sci-fi emoji,
    so a glance at the top-right corner tells you the new build is live.     */
-const APP_VERSION = "3.2";
-const APP_BUILD   = "2026-12-19 16:20";
+const APP_VERSION = "3.3";
+const APP_BUILD   = "2026-12-19 16:30";
 const VERSION_EMOJI = ["🚀","🛸","👽","🤖","🪐","👾","🛰️","☄️","🌌","🔭","🧑‍🚀","🌠"];
 function versionEmoji() {
   const [maj, min] = APP_VERSION.split(".").map(Number);
@@ -3092,8 +3092,9 @@ function recordPipesFor(st) {
     const other = GIS.structs.find(s => s.name === otherName) || null;
     return {
       name: p.name, dia: p.dia, mat: p.mat, matRaw: p.matRaw, out, perforated: p.perforated, conflict: p.conflict,
-      other: other ? (other.dummy ? "end of design (open end)" : other.base || other.name) : `${(otherName.replace(/\s*\([^)]*\)\s*$/, ""))} (not in file)`,
-      otherFound: !!other && !other.dummy,
+      // only a structure number — a pipe that ends at nothing (Civil 3D null structure) has none
+      other: other ? (other.dummy ? "" : other.base || other.name) : otherName.replace(/\s*\([^)]*\)\s*$/, ""),
+      otherFound: !!other && !other.dummy, otherInFile: !!other,
       bearing: other ? trueBearing(st, other) : null,
       dist: other ? Math.hypot(other.e - st.e, other.n - st.n) : null,
       inv: st.inv[p.name] != null ? st.inv[p.name] : null
@@ -3230,7 +3231,7 @@ function recordCardHTML() {
   const usedBy = {}; pairs.forEach((pr, i) => { if (pr) usedBy[pr.r.name] = i; });
   const rows = recs.map(r => `<tr><td><b>${esc(shortPipe(r.name))}</b>${usedBy[r.name] != null ? ` <span class="cam-dot">→P${usedBy[r.name] + 1}</span>` : ""}</td>
       <td>${fmtBearing(r.bearing)}</td><td>${r.dia != null ? r.dia + '"' : "—"}${r.perforated ? " perf" : ""}</td><td>${esc(r.mat || r.matRaw || "—")}${r.conflict ? ` <span title="${esc(r.conflict)}">⚠</span>` : ""}</td>
-      <td class="num mono">${r.inv != null ? f2(r.inv) : "—"}</td><td>${r.out ? "to" : "from"} ${esc(r.other)}${r.otherFound ? "" : " ⚠"}</td></tr>`).join("");
+      <td class="num mono">${r.inv != null ? f2(r.inv) : "—"}</td><td>${r.other ? `${r.out ? "TO" : "FROM"} ${esc(r.other)}${r.otherInFile ? "" : ` <span class="derived" title="structure not in the loaded XML">⚠</span>`}` : "—"}</td></tr>`).join("");
   return `<div class="card" style="animation:none;margin-bottom:12px">
     <div class="card-title">Design (XML) · ${esc(st.base || st.name)} ${esc(st.net ? "· " + st.net : "")}</div>
     <div class="derived">${esc(st.desc)} · Rim ${st.rim != null ? f2(st.rim) : "—"} · Sump ${st.sump != null ? f2(st.sump) : "—"} · N ${st.n.toFixed(2)} E ${st.e.toFixed(2)}
@@ -4138,10 +4139,11 @@ function pipeConn(i, pairs) {
   const out = p.flow === "OUT" ? true : p.flow === "IN" ? false : pr ? pr.r.out : null;
   let other = (p.otherEnd || "").trim(), src = "field";
   if (!other && pr) {
-    other = /open end/i.test(pr.r.other) ? "open end" : String(pr.r.other).replace(/\s*\(not in file\)\s*$/, "");
+    other = String(pr.r.other || "");
     src = "design";
   }
-  const txt = out === true ? `TO ${other || "?"}` : out === false ? `FROM ${other || "?"}` : other;
+  // FROM / TO only with a structure number; no number → no label
+  const txt = !other ? "" : out === true ? `TO ${other}` : out === false ? `FROM ${other}` : other;
   return { out, other, src, txt };
 }
 /* Projection square to the ellipse's own centre line (the long axis you lined
