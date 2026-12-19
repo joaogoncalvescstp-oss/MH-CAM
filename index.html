@@ -616,6 +616,17 @@ input[type=file] { display: none; }
       </div>
     </div>
 
+    <div class="card" style="animation:none">
+      <div class="card-title">Pipe records (LandXML)</div>
+      <div id="recStatus" class="derived">No records loaded.</div>
+      <div id="recLink" style="margin-top:8px"></div>
+      <div class="btn-row" style="margin-top:10px">
+        <button class="big-btn blue" style="padding:12px 0" onclick="$('xmlInput').click()">📄 Load XML</button>
+        <button class="big-btn" style="padding:12px 0;background:rgba(255,255,255,0.12);color:white" onclick="linkNearest()">📍 Nearest by GPS</button>
+      </div>
+      <div class="derived" style="margin-top:8px">Civil 3D pipe network export. Coordinates: Ramsey County, NAD83, US ft (N E order). Record values never overwrite what you typed.</div>
+    </div>
+
     <div class="card" style="animation:none" id="tableCard">
       <div class="card-title">Pipes &amp; inverts</div>
       <div id="pipeTable"></div>
@@ -674,6 +685,7 @@ input[type=file] { display: none; }
 <input type="file" id="fileInput" accept="image/*" capture="environment">
 <input type="file" id="uploadInput" accept="image/*,.jpg,.jpeg,.png,.heic,.heif,.webp" multiple>
 <input type="file" id="restoreInput" accept=".zip,application/zip">
+<input type="file" id="xmlInput" accept=".xml,text/xml,application/xml" multiple>
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
 <script>
@@ -692,8 +704,8 @@ const DECLINATION = -5.35;
 /* ── VERSION BADGE ─────────────────────────────────────────────────────────
    Bump APP_VERSION on every push. Each version shows its own sci-fi emoji,
    so a glance at the top-right corner tells you the new build is live.     */
-const APP_VERSION = "1.7";
-const APP_BUILD   = "2026-12-19 01:30";
+const APP_VERSION = "1.8";
+const APP_BUILD   = "2026-12-19 09:20";
 const VERSION_EMOJI = ["🚀","🛸","👽","🤖","🪐","👾","🛰️","☄️","🌌","🔭","🧑‍🚀","🌠"];
 function versionEmoji() {
   const [maj, min] = APP_VERSION.split(".").map(Number);
@@ -851,11 +863,12 @@ let _db = null;
 function db() {
   if (_db) return Promise.resolve(_db);
   return new Promise((res, rej) => {
-    const rq = indexedDB.open("mhcam", 2);
+    const rq = indexedDB.open("mhcam", 3);
     rq.onupgradeneeded = () => {
       const d = rq.result;
       if (!d.objectStoreNames.contains("photos")) d.createObjectStore("photos");
       if (!d.objectStoreNames.contains("sessions")) d.createObjectStore("sessions");
+      if (!d.objectStoreNames.contains("gis")) d.createObjectStore("gis");
     };
     rq.onsuccess = () => { _db = rq.result; res(_db); };
     rq.onerror = () => rej(rq.error);
@@ -972,6 +985,7 @@ function pipeCardHTML(i) {
             <select id="pMat${i}">${matOptions(p.mat)}</select>
           </div>
           ${(() => { const e = S.measure && estimatePipe(i); return e ? `<div class="field full"><div class="est-line">📐 Photo estimate ${e.inches.toFixed(1)}" → <b>${e.nom}"</b> <span class="conf ${confClass(e.conf)}">${e.conf}%</span></div></div>` : ""; })()}
+          ${recordCheckHTML(i)}
           <div class="field">
             <label for="pFlow${i}">Flow</label>
             <select id="pFlow${i}">
@@ -1003,6 +1017,7 @@ function wirePipeCard(i) {
     $(`pDirTxt${i}`).textContent = p.dir != null ? `${card16(p.dir)} · ${Math.round(p.dir)}°` : "";
     save();
   });
+  $(`pDir${i}`).addEventListener("change", () => { if (linkedRecord()) refreshCards(); });
   $(`pSize${i}`).addEventListener("change", e => {
     let v = e.target.value;
     if (v === "__other") {
@@ -1010,9 +1025,9 @@ function wirePipeCard(i) {
       v = o == null ? p.size : o.trim().replace(/["\s]/g, "").replace(/[^0-9xX.]/g, "").toUpperCase();
       e.target.innerHTML = sizeOptions(v);
     }
-    p.size = v; save();
+    p.size = v; save(); if (linkedRecord()) refreshCards();
   });
-  $(`pMat${i}`).addEventListener("change", e => { p.mat = e.target.value; save(); });
+  $(`pMat${i}`).addEventListener("change", e => { p.mat = e.target.value; save(); if (linkedRecord()) refreshCards(); });
   $(`pFlow${i}`).addEventListener("change", e => { p.flow = e.target.value; save(); });
   $(`pInv${i}`).addEventListener("input", e => {
     const v = num(e.target.value);
@@ -1025,11 +1040,18 @@ function wirePipeCard(i) {
   $(`pNote${i}`).addEventListener("input", e => { p.note = e.target.value; save(); });
 }
 
+function refreshCards() {          // re-render, keeping scroll and focus position
+  const y = $("main").scrollTop, f = document.activeElement && document.activeElement.id;
+  renderShotCard(shots[S.index], false);
+  $("main").scrollTop = y;
+  if (f && $(f) && $(f).tagName !== "SELECT") $(f).focus();
+}
 function renderShotCard(sh, anim) {
   const box = $("shotCard");
   if (!sh.main) { box.innerHTML = ""; return; }
   const b = S.bottom;
   box.innerHTML = `<div style="width:100%;max-width:480px">
+      ${recordCardHTML()}
       <button class="measure-btn" onclick="openMeasure()">📐 Measure pipe sizes on photo${S.photos.down ? "" : " (take photo first)"}</button>
       <div class="card"${anim ? "" : ' style="animation:none"'}>
         <div class="card-title">Structure bottom</div>
@@ -1258,6 +1280,7 @@ function openSheet() {
   renderMode();
   renderTable();
   renderRestore();
+  renderRecStatus();
   $("sheet").classList.add("open");
   $("sheet").scrollTop = 0;
 }
@@ -1274,6 +1297,7 @@ function readSheet() {
   const rim = num($("inRim").value);
   S.rim = (rim == null || Number.isNaN(rim)) ? null : r2(rim);
   deriveAll();
+  autoLink();
   savePrefs();
   save();
 }
@@ -1307,6 +1331,7 @@ $("inRim").addEventListener("input", () => {
 $("inStruct").addEventListener("input", e => {
   const pos = e.target.selectionStart;
   e.target.value = e.target.value.toUpperCase();
+  if (GIS && !(linkedRecord() && S.rec.how !== "number")) { S.rec = null; renderRecLink(); }
   try { e.target.setSelectionRange(pos, pos); } catch (err) {}
 });
 
@@ -1472,7 +1497,10 @@ function csvCell(v) {
 function buildCSV() {
   const head = ["Structure","Item","Direction_deg","Direction","Size_in","Material","Flow",
                 "Invert_Depth_ft","Invert_Elev_ft","Entered_As","Rim_Elev_ft","Photos","Notes","Crew","Date",
-                "Photo_Est_in","Photo_Est_Nominal_in","Photo_Est_Confidence_pct"];
+                "Photo_Est_in","Photo_Est_Nominal_in","Photo_Est_Confidence_pct",
+                "Record_Structure","Record_Pipe","Record_Size_in","Record_Material","Record_Invert_Elev","Size_Check","Material_Check"];
+  const pairs = pairPipes();
+  const chk = v => v == null ? "" : v ? "MATCH" : "DIFFERS";
   const rows = [head];
   const base = { struct: safeStruct(), rim: f2(S.rim), crew: S.crew, date: S.date };
   S.pipes.forEach((p, i) => {
@@ -1480,7 +1508,8 @@ function buildCSV() {
     rows.push([base.struct, `Pipe ${i + 1}`, p.dir != null ? Math.round(p.dir) : "", p.dir != null ? card16(p.dir) : "",
       p.size, p.mat, p.flow, f2(p.depth), f2(p.elev), p.src === "depth" ? "Depth" : p.src === "elev" ? "Elevation" : "",
       base.rim, files, p.note, base.crew, base.date,
-      ...(() => { const e = S.measure && estimatePipe(i); return e ? [e.inches.toFixed(1), e.nom, e.conf] : ["", "", ""]; })()]);
+      ...(() => { const e = S.measure && estimatePipe(i); return e ? [e.inches.toFixed(1), e.nom, e.conf] : ["", "", ""]; })(),
+      ...(() => { const st = linkedRecord(), c = st && checkPipe(i, pairs); return c ? [st.name, c.r.name, c.r.dia ?? "", c.r.mat || c.r.matRaw || "", f2(c.r.inv), chk(c.sizeOK), chk(c.matOK)] : [st ? st.name : "", "", "", "", "", "", ""]; })()]);
   });
   const b = S.bottom;
   if (b.src != null) {
@@ -1497,6 +1526,8 @@ function buildSummary() {
   L.push(`Date ${S.date}   Crew ${S.crew || "-"}`);
   L.push(`Rim elevation: ${S.rim != null ? f2(S.rim) + " ft" : "not entered"}`);
   L.push(`Inverts entered as: ${S.mode === "depth" ? "depth from rim" : "true elevation"}`);
+  const stRec = linkedRecord();
+  if (stRec) L.push(`Pipe record: ${stRec.name} (${S.rec.how}) from ${stRec.file} · N ${stRec.n.toFixed(2)} E ${stRec.e.toFixed(2)} (Ramsey County ft)`);
   L.push("");
   L.push("PIPE  DIR        SIZE   MAT     FLOW  DEPTH(ft)  ELEV(ft)");
   S.pipes.forEach((p, i) => {
@@ -1775,6 +1806,336 @@ async function injectExif(blob, desc, meta) {
     console.warn("EXIF injection failed:", err);
     return blob;
   }
+}
+
+/* Ramsey County Coordinate System (MnDOT county system, as in FBK-Checker and
+   Cstp-AR-CAM): Lambert Conformal Conic 2SP on the county-enlarged NAD83
+   ellipsoid, US survey feet. Std parallels 44°53' / 45°08', central meridian
+   93°23' W, origin 44°47'28" N, FE 500 000 / FN 100 000 US ft. No datum shift
+   (NAD83 lat/lon used as phone GPS, ~1 m). Coordinates: E = x, N = y.      */
+const RAMSEY = (() => {
+  const a = 6378418.941, b = 6357033.31, e = Math.sqrt(1 - (b * b) / (a * a));
+  const D = Math.PI / 180, FT = 1200 / 3937;                 // metres per US survey foot
+  const p1 = (44 + 53 / 60) * D, p2 = (45 + 8 / 60) * D, p0 = (44 + 47 / 60 + 28 / 3600) * D, l0 = -(93 + 23 / 60) * D;
+  const X0 = 500000 * FT, Y0 = 100000 * FT;
+  const m = p => Math.cos(p) / Math.sqrt(1 - e * e * Math.sin(p) ** 2);
+  const t = p => Math.tan(Math.PI / 4 - p / 2) / Math.pow((1 - e * Math.sin(p)) / (1 + e * Math.sin(p)), e / 2);
+  const n = (Math.log(m(p1)) - Math.log(m(p2))) / (Math.log(t(p1)) - Math.log(t(p2)));
+  const F = m(p1) / (n * Math.pow(t(p1), n)), r0 = a * F * Math.pow(t(p0), n);
+  return {
+    toNE(lat, lon) {                                          // → { e, n } in US ft
+      const r = a * F * Math.pow(t(lat * D), n), th = n * (lon * D - l0);
+      return { e: (X0 + r * Math.sin(th)) / FT, n: (Y0 + r0 - r * Math.cos(th)) / FT };
+    },
+    toLL(E, N) {                                              // US ft → { lat, lon }
+      const x = E * FT - X0, y = r0 - (N * FT - Y0);
+      const r = Math.sign(n) * Math.hypot(x, y), tt = Math.pow(r / (a * F), 1 / n), th = Math.atan2(x, y);
+      let p = Math.PI / 2 - 2 * Math.atan(tt);
+      for (let i = 0; i < 8; i++) p = Math.PI / 2 - 2 * Math.atan(tt * Math.pow((1 - e * Math.sin(p)) / (1 + e * Math.sin(p)), e / 2));
+      return { lat: p / D, lon: (th / n + l0) / D };
+    }
+  };
+})();
+if (typeof module !== "undefined") module.exports = RAMSEY;
+/* ═══════════════ PIPE RECORDS (LandXML cross-reference) ═══════════════
+   Loads Civil 3D LandXML pipe networks (Struct / Pipe / CircPipe / Invert)
+   and cross-references pipe size and material with what's entered in the
+   field. Coordinates are Ramsey County ft (see RAMSEY above).
+
+   COORDINATE CARE
+   • LandXML points are "NORTHING EASTING [elev]" — read as N first, E second.
+   • Some exports write "E N". After loading, the app projects both orders to
+     lat/lon and keeps the one that lands inside Ramsey County; if it had to
+     swap, it says so on screen.
+   • Metric files are converted to US survey feet before projecting.
+   • Pipe directions use TRUE north from lat/lon (same as the phone compass),
+     not Ramsey grid north (≈0.2° different in Saint Paul).                   */
+let GIS = null;   // { files, structs:[], pipes:[], swapped, unit, loaded }
+const gisDB = {
+  put: v => idb("readwrite", st => st.put(v, "current"), "gis"),
+  get: () => idb("readonly", st => st.get("current"), "gis"),
+  del: () => idb("readwrite", st => st.delete("current"), "gis")
+};
+const LEN_TO_FT = { meter: 3937 / 1200, metre: 3937 / 1200, millimeter: 3.937 / 1200, centimeter: 39.37 / 1200,
+                    foot: 0.3048 * 3937 / 1200, internationalfoot: 0.3048 * 3937 / 1200, ussurveyfoot: 1 };
+const DIA_TO_IN = { inch: 1, millimeter: 1 / 25.4, centimeter: 1 / 2.54, meter: 39.37007874, foot: 12, ussurveyfoot: 12 * 1200 / 3937 / 0.3048 };
+const RAMSEY_BOX = { lat: [44.85, 45.15], lon: [-93.30, -92.95] };   // Ramsey County, with margin
+const inRamsey = ll => ll.lat > RAMSEY_BOX.lat[0] && ll.lat < RAMSEY_BOX.lat[1] && ll.lon > RAMSEY_BOX.lon[0] && ll.lon < RAMSEY_BOX.lon[1];
+
+function matCode(s) {
+  const t = String(s || "").toLowerCase();
+  if (!t) return "";
+  if (/cipp|cured.?in.?place|\bline[rd]\b/.test(t)) return "CIPP";
+  if (/reinforced|\brcp\b|concrete/.test(t)) return "RCP";
+  if (/vitrified|\bvcp\b|clay/.test(t)) return "VCP";
+  if (/ductile|\bdip\b/.test(t)) return "DIP";
+  if (/cast.?iron|\bcip\b|\bci\b/.test(t)) return "CIP";
+  if (/corrugated.?metal|\bcmp\b/.test(t)) return "CMP";
+  if (/hdpe|high.?density/.test(t)) return "HDPE";
+  if (/polyethylene|\bpe\b/.test(t)) return "PE";
+  if (/pvc|polyvinyl/.test(t)) return "PVC";
+  if (/brick/.test(t)) return "BRICK";
+  if (/steel/.test(t)) return "STEEL";
+  return "";
+}
+const normId = s => String(s || "").toUpperCase().replace(/[^A-Z0-9]/g, "");
+const digitsOf = s => (String(s || "").match(/\d+/g) || []).join("");
+
+function parseLandXMLPipes(text, fileName) {
+  const doc = new DOMParser().parseFromString(text, "application/xml");
+  if (doc.getElementsByTagName("parsererror")[0]) throw new Error(`${fileName}: not valid XML`);
+  const root = doc.documentElement;
+  if (!root || root.localName !== "LandXML") throw new Error(`${fileName}: not a LandXML file`);
+  const all = (el, n) => Array.from(el.getElementsByTagNameNS("*", n));
+  const kid = (el, n) => Array.from(el.children).find(c => c.localName === n) || null;
+  const kids = (el, n) => Array.from(el.children).filter(c => c.localName === n);
+  const numA = (el, n) => { const v = el && el.getAttribute(n); if (v == null || v === "") return null; const x = Number(v); return Number.isFinite(x) ? x : null; };
+  const imp = all(root, "Imperial")[0], met = all(root, "Metric")[0];
+  const lin = String((imp && imp.getAttribute("linearUnit")) || (met && met.getAttribute("linearUnit")) || "USSurveyFoot").toLowerCase();
+  const diaU = String((imp && imp.getAttribute("diameterUnit")) || (met && met.getAttribute("diameterUnit")) || (imp ? "inch" : "millimeter")).toLowerCase();
+  const toFt = LEN_TO_FT[lin] || 1, toIn = DIA_TO_IN[diaU] || 1;
+  const cs = all(root, "CoordinateSystem")[0];
+  const csName = cs ? [cs.getAttribute("name"), cs.getAttribute("desc"), cs.getAttribute("epsgCode")].filter(Boolean).join(" · ") : "";
+  const structs = [], pipes = [];
+  for (const st of all(root, "Struct")) {
+    const c = kid(st, "Center");
+    const v = c ? c.textContent.trim().split(/[\s,]+/).map(Number) : [];
+    if (v.length < 2 || !v.every(Number.isFinite)) continue;
+    const inv = {};
+    kids(st, "Invert").forEach(i => { const r = i.getAttribute("refPipe"); if (r) inv[r] = numA(i, "elev") != null ? numA(i, "elev") * toFt : null; });
+    const rim = numA(st, "elevRim"), sump = numA(st, "elevSump");
+    const name = st.getAttribute("name") || "";
+    structs.push({
+      name, norm: normId(name), num: digitsOf(name), desc: st.getAttribute("desc") || "",
+      a: v[0] * toFt, b: v[1] * toFt,                 // as written: normally a = N, b = E
+      rim: rim ? rim * toFt : null, sump: sump != null ? sump * toFt : null, inv, file: fileName
+    });
+  }
+  for (const pp of all(root, "Pipe")) {
+    const shape = kid(pp, "CircPipe") || kid(pp, "RectPipe") || kid(pp, "EggPipe") || kid(pp, "ElliPipe");
+    const dia = shape ? (numA(shape, "diameter") ?? numA(shape, "height")) : null;
+    let mat = (shape && shape.getAttribute("material")) || pp.getAttribute("material") || "";
+    if (!mat) for (const pr of all(pp, "Property")) if (/material/i.test(pr.getAttribute("label") || "")) { mat = pr.getAttribute("value") || ""; break; }
+    const desc = pp.getAttribute("desc") || "";
+    pipes.push({
+      name: pp.getAttribute("name") || "", start: pp.getAttribute("refStart") || "", end: pp.getAttribute("refEnd") || "",
+      dia: dia != null ? Math.round(dia * toIn * 100) / 100 : null, matRaw: mat || desc, mat: matCode(mat) || matCode(desc), desc, file: fileName
+    });
+  }
+  return { structs, pipes, csName, unit: lin, diaUnit: diaU };
+}
+
+/* Decide the coordinate order for the whole load: N E (LandXML standard) or E N. */
+function placeStructs(structs) {
+  if (!structs.length) return { swapped: false, ok: 0 };
+  const sample = structs.slice(0, 200);
+  const okNE = sample.filter(s => inRamsey(RAMSEY.toLL(s.b, s.a))).length;   // a=N, b=E
+  const okEN = sample.filter(s => inRamsey(RAMSEY.toLL(s.a, s.b))).length;   // a=E, b=N
+  const swapped = okEN > okNE;
+  for (const s of structs) {
+    s.n = swapped ? s.b : s.a; s.e = swapped ? s.a : s.b;
+    const ll = RAMSEY.toLL(s.e, s.n); s.lat = ll.lat; s.lon = ll.lon; s.inCounty = inRamsey(ll);
+  }
+  return { swapped, ok: Math.max(okNE, okEN), of: sample.length };
+}
+
+async function loadPipeXML(files) {
+  const parsed = [];
+  for (const f of files) parsed.push(parseLandXMLPipes(await f.text(), f.name));
+  const structs = parsed.flatMap(p => p.structs), pipes = parsed.flatMap(p => p.pipes);
+  if (!structs.length) throw new Error("No pipe network structures (<Struct>) found. Export the pipe network from Civil 3D as LandXML.");
+  const place = placeStructs(structs);
+  GIS = { files: files.map(f => f.name), structs, pipes, swapped: place.swapped, inCounty: place.ok, sampled: place.of,
+          cs: [...new Set(parsed.map(p => p.csName).filter(Boolean))].join(" | "), unit: parsed[0].unit, loaded: new Date().toISOString() };
+  await gisDB.put(GIS);
+  return GIS;
+}
+
+/* ── matching a structure ── */
+function findRecordByNumber(id) {
+  if (!GIS || !id) return [];
+  const n = normId(id), d = digitsOf(id);
+  const exact = GIS.structs.filter(s => s.norm === n);
+  if (exact.length) return exact;
+  if (!d) return [];
+  const byNum = GIS.structs.filter(s => s.num === d);
+  const letters = n.replace(/\d+/g, "");
+  const sameLetters = byNum.filter(s => s.norm.replace(/\d+/g, "") === letters);
+  return sameLetters.length ? sameLetters : byNum;
+}
+function nearestRecords(lat, lon, k = 5) {
+  if (!GIS) return [];
+  const me = RAMSEY.toNE(lat, lon);
+  return GIS.structs.map(s => ({ s, d: Math.hypot(s.e - me.e, s.n - me.n) })).sort((a, b) => a.d - b.d).slice(0, k);
+}
+function linkedRecord() {
+  if (!GIS || !S.rec) return null;
+  return GIS.structs.find(s => s.name === S.rec.name && s.file === S.rec.file) || GIS.structs.find(s => s.name === S.rec.name) || null;
+}
+function trueBearing(a, b) {   // initial great-circle bearing a→b, degrees from TRUE north
+  const D = Math.PI / 180, p1 = a.lat * D, p2 = b.lat * D, dl = (b.lon - a.lon) * D;
+  const y = Math.sin(dl) * Math.cos(p2), x = Math.cos(p1) * Math.sin(p2) - Math.sin(p1) * Math.cos(p2) * Math.cos(dl);
+  return ((Math.atan2(y, x) / D) + 360) % 360;
+}
+function recordPipesFor(st) {
+  if (!st) return [];
+  return GIS.pipes.filter(p => p.start === st.name || p.end === st.name).map(p => {
+    const out = p.start === st.name, otherName = out ? p.end : p.start;
+    const other = GIS.structs.find(s => s.name === otherName) || null;
+    return {
+      name: p.name, dia: p.dia, mat: p.mat, matRaw: p.matRaw, out, other: otherName, otherFound: !!other,
+      bearing: other ? trueBearing(st, other) : null,
+      dist: other ? Math.hypot(other.e - st.e, other.n - st.n) : null,
+      inv: st.inv[p.name] != null ? st.inv[p.name] : null
+    };
+  }).sort((a, b) => (a.bearing ?? 999) - (b.bearing ?? 999));
+}
+const angDiff = (a, b) => { const d = Math.abs(((a - b) % 360 + 540) % 360 - 180); return d; };
+
+/* Pair each field pipe with a record pipe: linked by name first, then by
+   direction (within 35°), each record pipe used once.                      */
+function pairPipes() {
+  const st = linkedRecord(); if (!st) return [];
+  const recs = recordPipesFor(st), used = new Set(), res = S.pipes.map(() => null);
+  S.pipes.forEach((p, i) => { if (p.recPipe) { const r = recs.find(x => x.name === p.recPipe); if (r) { res[i] = { r, how: "linked" }; used.add(r.name); } } });
+  const cand = [];
+  S.pipes.forEach((p, i) => { if (res[i] || p.dir == null) return; recs.forEach(r => { if (!used.has(r.name) && r.bearing != null) { const d = angDiff(p.dir, r.bearing); if (d <= 35) cand.push({ i, r, d }); } }); });
+  cand.sort((a, b) => a.d - b.d);
+  for (const c of cand) if (!res[c.i] && !used.has(c.r.name)) { res[c.i] = { r: c.r, how: `direction ±${Math.round(c.d)}°` }; used.add(c.r.name); }
+  return res;
+}
+function checkPipe(i, pairs) {
+  const pr = (pairs || pairPipes())[i]; if (!pr) return null;
+  const p = S.pipes[i], r = pr.r;
+  const sizeOK = !p.size || r.dia == null ? null : Math.abs(Number(p.size) - r.dia) < 0.5;
+  const matOK = !p.mat || !r.mat ? null : p.mat === r.mat;
+  const e = S.measure && estimatePipe(i);
+  const photoOK = e && r.dia != null ? Math.abs(e.nom - r.dia) < 0.5 : null;
+  return { r, how: pr.how, sizeOK, matOK, photoOK, est: e };
+}
+
+/* Fill only EMPTY field values from the record (never overwrites). */
+function fillFromRecord() {
+  const st = linkedRecord(); if (!st) return 0;
+  const recs = recordPipesFor(st);
+  let changed = 0;
+  if (S.rim == null && st.rim != null) { S.rim = r2(st.rim); changed++; }
+  while (S.pipes.length < recs.length && S.pipes.length < 12) S.pipes.push(newPipe());
+  const pairs = pairPipes(), used = new Set(pairs.filter(Boolean).map(x => x.r.name));
+  const free = recs.filter(r => !used.has(r.name));
+  S.pipes.forEach((p, i) => {
+    let r = pairs[i] && pairs[i].r;
+    if (!r && p.dir == null && !p.size && !p.mat && free.length) r = free.shift();
+    if (!r) return;
+    p.recPipe = r.name;
+    if (p.dir == null && r.bearing != null) { p.dir = Math.round(r.bearing); changed++; }
+    if (!p.size && r.dia != null) { p.size = String(Math.round(r.dia * 100) / 100); changed++; }
+    if (!p.mat && r.mat) { p.mat = r.mat; changed++; }
+    if (!p.flow) { p.flow = r.out ? "OUT" : "IN"; changed++; }
+    if (p.src == null && r.inv != null) { p.src = "elev"; p.elev = r2(r.inv); derive(p); changed++; }
+  });
+  if (S.bottom.src == null && st.sump != null) { S.bottom.src = "elev"; S.bottom.elev = r2(st.sump); derive(S.bottom); changed++; }
+  deriveAll();
+  save();
+  return changed;
+}
+
+/* ── records UI ── */
+function fmtBearing(b) { return b == null ? "?" : `${card16(b)} ${Math.round(b)}°`; }
+function renderRecStatus() {
+  const box = $("recStatus"); if (!box) return;
+  if (!GIS) { box.innerHTML = "No records loaded."; $("recLink").innerHTML = ""; return; }
+  const out = GIS.structs.length - GIS.structs.filter(s => s.inCounty).length;
+  box.innerHTML = `<b style="color:var(--gold)">${GIS.structs.length}</b> structures · <b style="color:var(--gold)">${GIS.pipes.length}</b> pipes from ${GIS.files.map(esc).join(", ")}
+    ${GIS.swapped ? `<div class="warnmsg">⚠ File wrote coordinates as E N — read them as N E so they land in Ramsey County.</div>` : ""}
+    ${out ? `<div class="warnmsg">⚠ ${out} structure(s) land outside Ramsey County — check the coordinate system of the file.</div>` : ""}
+    ${GIS.cs ? `<div class="derived">File coordinate system: ${esc(GIS.cs)}</div>` : ""}
+    <button class="mini-btn" style="height:30px;margin-top:6px;background:rgba(255,59,48,0.85)" onclick="clearRecords()">Remove records</button>`;
+  renderRecLink();
+}
+function renderRecLink(cands) {
+  const box = $("recLink"); if (!box || !GIS) return;
+  const st = linkedRecord();
+  if (st) {
+    box.innerHTML = `<div class="derived">🔗 Linked to record <b>${esc(st.name)}</b> (${esc(S.rec.how)}) · ${recordPipesFor(st).length} pipes
+      <button class="mini-btn" style="height:28px;margin-left:6px;background:rgba(255,255,255,0.15)" onclick="unlinkRecord()">Unlink</button></div>`;
+    return;
+  }
+  const list = cands || findRecordByNumber($("inStruct") ? $("inStruct").value : S.struct).map(s => ({ s, d: null }));
+  if (!list.length) { box.innerHTML = `<div class="derived">No record matches this structure number — try 📍 Nearest by GPS.</div>`; return; }
+  box.innerHTML = `<div class="derived">${cands ? "Nearest structures to you:" : "Matching records — tap to link:"}</div>` +
+    list.map(({ s, d }) => `<button class="mini-btn" style="height:34px;margin:4px 6px 0 0" onclick="linkRecord('${esc(s.name).replace(/'/g, "\\'")}','${esc(s.file).replace(/'/g, "\\'")}','${cands ? "GPS nearest" : "number"}')">${esc(s.name)}${d != null ? ` · ${d < 1000 ? Math.round(d) + " ft" : (d / 5280).toFixed(1) + " mi"}` : ""}</button>`).join("");
+}
+function linkRecord(name, file, how) {
+  const st = GIS && (GIS.structs.find(s => s.name === name && s.file === file) || GIS.structs.find(s => s.name === name));
+  if (!st) return;
+  S.rec = { name: st.name, file: st.file, how };
+  if (!$("inStruct").value.trim()) $("inStruct").value = st.name;
+  save(); renderRecLink(); toast(`Linked to record ${st.name}`);
+}
+function unlinkRecord() { S.rec = null; S.pipes.forEach(p => delete p.recPipe); save(); renderRecLink(); }
+function linkNearest() {
+  if (!GIS) { toast("Load the pipe XML first"); return; }
+  if (!gpsCache) { toast("No GPS fix yet — wait a few seconds outside"); return; }
+  renderRecLink(nearestRecords(gpsCache.lat, gpsCache.lon, 5));
+}
+async function clearRecords() {
+  if (!confirm("Remove the loaded pipe records from this phone?")) return;
+  GIS = null; await gisDB.del().catch(() => {}); renderRecStatus();
+}
+/* auto-link by structure number when it's a single clear match */
+function autoLink() {
+  if (!GIS || !S.struct) return;
+  const cur = linkedRecord();
+  if (cur && (S.rec.how !== "number" || normId(cur.name) === normId(S.struct) || digitsOf(cur.name) === digitsOf(S.struct))) return;
+  const m = findRecordByNumber(S.struct);
+  if (m.length === 1) S.rec = { name: m[0].name, file: m[0].file, how: "number" };
+  else if (cur && S.rec.how === "number") S.rec = null;
+}
+$("xmlInput").addEventListener("change", async e => {
+  const files = [...e.target.files]; e.target.value = "";
+  if (!files.length) return;
+  try {
+    toast("Reading pipe records…");
+    await loadPipeXML(files);
+    autoLink(); save();
+    renderRecStatus();
+    toast(`Loaded ${GIS.structs.length} structures, ${GIS.pipes.length} pipes${GIS.swapped ? " (E N order fixed)" : ""}`);
+  } catch (err) { alert(err.message); }
+});
+
+/* record card shown on the Looking Down screen */
+function recordCardHTML() {
+  const st = linkedRecord();
+  if (!GIS) return "";
+  if (!st) return `<div class="card" style="animation:none;margin-bottom:12px"><div class="card-title">Pipe record</div>
+     <div class="derived">Not linked to a record. Open ☰ Data → Pipe records to link by number or GPS.</div></div>`;
+  const recs = recordPipesFor(st), pairs = pairPipes();
+  const usedBy = {}; pairs.forEach((pr, i) => { if (pr) usedBy[pr.r.name] = i; });
+  const rows = recs.map(r => `<tr><td><b>${esc(r.name)}</b>${usedBy[r.name] != null ? ` <span class="cam-dot">→P${usedBy[r.name] + 1}</span>` : ""}</td>
+      <td>${fmtBearing(r.bearing)}</td><td>${r.dia != null ? r.dia + '"' : "—"}</td><td>${esc(r.mat || r.matRaw || "—")}</td>
+      <td class="num mono">${r.inv != null ? f2(r.inv) : "—"}</td><td>${r.out ? "to" : "from"} ${esc(r.other)}${r.otherFound ? "" : " ⚠"}</td></tr>`).join("");
+  return `<div class="card" style="animation:none;margin-bottom:12px">
+    <div class="card-title">Pipe record · ${esc(st.name)}</div>
+    <div class="derived">Rim ${st.rim != null ? f2(st.rim) : "—"} · Sump ${st.sump != null ? f2(st.sump) : "—"} · N ${st.n.toFixed(2)} E ${st.e.toFixed(2)}
+      ${gpsCache ? ` · you are ${Math.round(Math.hypot(RAMSEY.toNE(gpsCache.lat, gpsCache.lon).e - st.e, RAMSEY.toNE(gpsCache.lat, gpsCache.lon).n - st.n))} ft away` : ""}</div>
+    <table class="ptable" style="margin-top:6px"><tr><th>Pipe</th><th>Dir</th><th>Size</th><th>Mat</th><th class="num">Inv El</th><th>Other end</th></tr>${rows || `<tr><td colspan="6" class="miss">No pipes in the record</td></tr>`}</table>
+    <button class="big-btn blue" style="margin-top:10px;padding:12px 0" onclick="doFillFromRecord()">⬇ Fill empty fields from record</button>
+    <div class="derived" style="margin-top:6px">Directions are true north from the structure toward the other end. Inverts are in the record's datum.</div>
+  </div>`;
+}
+function doFillFromRecord() {
+  const n = fillFromRecord();
+  renderShotCard(shots[S.index], false); updateHeader();
+  toast(n ? `Filled ${n} empty field${n > 1 ? "s" : ""} from the record` : "Nothing to fill — your entries were kept");
+}
+function recordCheckHTML(i, pairs) {
+  if (!linkedRecord()) return "";
+  const c = checkPipe(i, pairs);
+  if (!c) return `<div class="field full"><div class="est-line">📄 Record: <span class="miss">no match — set the direction or fill from record</span></div></div>`;
+  const mark = ok => ok == null ? "" : ok ? ' <b style="color:#6ee38f">✓</b>' : ' <b style="color:#ff8a80">⚠</b>';
+  return `<div class="field full"><div class="est-line">📄 Record ${esc(c.r.name)} (${esc(c.how)}): ${c.r.dia != null ? c.r.dia + '"' : "?"}${mark(c.sizeOK)} ${esc(c.r.mat || "?")}${mark(c.matOK)}
+    ${c.photoOK != null ? ` · photo est ${c.est.nom}"${mark(c.photoOK)}` : ""}</div></div>`;
 }
 
 /* ═══════════════ PIPE FINDING (optional, best-effort) ═══════════════ */
@@ -2442,6 +2803,8 @@ function pipeSummary(p, i) {
   if (p.depth != null || p.elev != null) bits.push(`Inv ${p.depth != null ? f2(p.depth) + "'" : "-"}${p.elev != null ? " / El " + f2(p.elev) : ""}`);
   const e = S.measure && estimatePipe(i);
   if (e) bits.push(`[est ${e.inches.toFixed(1)}" → ${e.nom}" · ${e.conf}%]`);
+  const c = linkedRecord() && checkPipe(i);
+  if (c) bits.push(`rec ${c.r.dia != null ? c.r.dia + '"' : "?"} ${c.r.mat || ""}${c.sizeOK === false || c.matOK === false ? " ≠" : c.sizeOK || c.matOK ? " ✓" : ""}`);
   return bits.join("  ");
 }
 async function renderLabeled(sh, blob) {
@@ -2649,6 +3012,7 @@ function requestCompassPermission() {
     S = all[0] || newSession();
   }
   await migrateOldPhotos().catch(err => console.warn("migrate:", err));
+  try { GIS = (await gisDB.get()) || null; } catch (e) { GIS = null; }
   shots = buildShots();
   await rebuildThumbs();
   await saveSessionNow();
