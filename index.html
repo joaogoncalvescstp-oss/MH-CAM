@@ -203,6 +203,13 @@ body {
 }
 .label-anim { animation: label-pop 0.3s cubic-bezier(0.34,1.56,0.64,1) both; }
 
+.upload-btn {
+    background: var(--glass); border: 1px solid rgba(255,255,255,0.35); border-radius: 20px;
+    color: white; font-size: 13px; font-weight: 700; padding: 8px 18px; margin: -2px 0 12px;
+    cursor: pointer; letter-spacing: 0.3px;
+}
+.upload-btn:active { background: var(--gold); color: var(--big-rivers-blue); }
+
 /* glass data card */
 .card {
     width: 100%; max-width: 480px;
@@ -460,6 +467,7 @@ input[type=file] { display: none; }
   </div>
   <div class="filename" id="filename"></div>
   <div class="shot-tip" id="shotTip"></div>
+  <button class="upload-btn" onclick="uploadPhotos()">📁 Add from files</button>
 
   <div id="shotCard" style="width:100%;display:flex;justify-content:center;"></div>
 </div>
@@ -542,6 +550,13 @@ input[type=file] { display: none; }
       <button class="big-btn blue" onclick="downloadCSV()">CSV only</button>
       <button class="big-btn red" onclick="newStructure()">New structure</button>
     </div>
+
+    <div class="card" style="animation:none">
+      <div class="card-title">Restore</div>
+      <div id="restoreList"><div class="derived">Loading…</div></div>
+      <button class="big-btn blue" style="margin-top:12px" onclick="restoreFromZip()">📦 Restore from ZIP</button>
+      <div class="derived" style="margin-top:8px">Every structure is saved on this phone as you work — the last 8 are kept. Any ZIP exported from MH Capture can be loaded back in here.</div>
+    </div>
   </div>
 </div>
 
@@ -570,6 +585,8 @@ input[type=file] { display: none; }
 
 <div class="toast" id="toast"></div>
 <input type="file" id="fileInput" accept="image/*" capture="environment">
+<input type="file" id="uploadInput" accept="image/*" multiple>
+<input type="file" id="restoreInput" accept=".zip,application/zip">
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
 <script>
@@ -614,12 +631,27 @@ function newSession() {
     v: 1, struct: "", crew: prefs.crew || "", rim: null, mode: prefs.mode || "depth",
     bottom: { src: null, depth: null, elev: null },
     notes: "", pipes: [newPipe(), newPipe()], index: 0, date: todayStr(),
-    photos: {}, started: false
+    photos: {}, started: false, id: newId(), updated: Date.now()
   };
 }
+function newId() { return "s" + Date.now().toString(36) + Math.random().toString(36).slice(2, 6); }
 function loadPrefs() { try { return JSON.parse(localStorage.getItem(LS_PREFS)) || {}; } catch (e) { return {}; } }
 function savePrefs() { try { localStorage.setItem(LS_PREFS, JSON.stringify({ crew: S.crew, mode: S.mode })); } catch (e) {} }
-function save() { try { localStorage.setItem(LS_KEY, JSON.stringify(S)); } catch (e) { console.warn(e); } }
+/* Saved twice: localStorage (fast, current structure) and IndexedDB
+   "sessions" (every structure, for the Restore list).                    */
+let _saveT = null;
+function save() {
+  S.updated = Date.now();
+  try { localStorage.setItem(LS_KEY, JSON.stringify(S)); } catch (e) { console.warn(e); }
+  clearTimeout(_saveT);
+  _saveT = setTimeout(saveSessionNow, 300);
+}
+function saveSessionNow() {
+  clearTimeout(_saveT);
+  if (!S || !S.struct) return Promise.resolve();
+  return sesPut(S.id, JSON.parse(JSON.stringify(S))).catch(err => console.warn("session save:", err));
+}
+const pk = key => `${S.id}/${key}`;   // photo key in IndexedDB
 function loadSession() {
   try {
     const s = JSON.parse(localStorage.getItem(LS_KEY));
@@ -718,17 +750,21 @@ let _db = null;
 function db() {
   if (_db) return Promise.resolve(_db);
   return new Promise((res, rej) => {
-    const rq = indexedDB.open("mhcam", 1);
-    rq.onupgradeneeded = () => rq.result.createObjectStore("photos");
+    const rq = indexedDB.open("mhcam", 2);
+    rq.onupgradeneeded = () => {
+      const d = rq.result;
+      if (!d.objectStoreNames.contains("photos")) d.createObjectStore("photos");
+      if (!d.objectStoreNames.contains("sessions")) d.createObjectStore("sessions");
+    };
     rq.onsuccess = () => { _db = rq.result; res(_db); };
     rq.onerror = () => rej(rq.error);
   });
 }
-async function idb(mode, fn) {
+async function idb(mode, fn, store = "photos") {
   const d = await db();
   return new Promise((res, rej) => {
-    const tx = d.transaction("photos", mode);
-    const st = tx.objectStore("photos");
+    const tx = d.transaction(store, mode);
+    const st = tx.objectStore(store);
     const rq = fn(st);
     tx.oncomplete = () => res(rq ? rq.result : undefined);
     tx.onerror = () => rej(tx.error);
@@ -737,7 +773,30 @@ async function idb(mode, fn) {
 const idbPut   = (k, v) => idb("readwrite", st => st.put(v, k));
 const idbGet   = k => idb("readonly",  st => st.get(k));
 const idbDel   = k => idb("readwrite", st => st.delete(k));
-const idbClear = () => idb("readwrite", st => st.clear());
+const sesPut   = (k, v) => idb("readwrite", st => st.put(v, k), "sessions");
+const sesDel   = k => idb("readwrite", st => st.delete(k), "sessions");
+const sesAll   = () => idb("readonly", st => st.getAll(), "sessions");
+
+const KEEP_STRUCTURES = 8;   // older structures are pruned from the phone automatically
+
+/* Old builds stored photos as "p1"; move them under this structure's id. */
+async function migrateOldPhotos() {
+  if (!S.id) S.id = newId();
+  for (const key of Object.keys(S.photos)) {
+    const nk = pk(key);
+    if (await idbGet(nk).catch(() => null)) continue;
+    const old = await idbGet(key).catch(() => null);
+    if (old) { await idbPut(nk, old); await idbDel(key).catch(() => {}); }
+  }
+}
+async function deleteStructureData(sess) {
+  for (const key of Object.keys(sess.photos || {})) await idbDel(`${sess.id}/${key}`).catch(() => {});
+  await sesDel(sess.id).catch(() => {});
+}
+async function pruneOld() {
+  const all = (await sesAll().catch(() => [])).filter(s => s.id !== S.id).sort((a, b) => (b.updated || 0) - (a.updated || 0));
+  for (const s of all.slice(KEEP_STRUCTURES - 1)) await deleteStructureData(s);
+}
 
 /* ═══════════════ UI: MAIN ═══════════════ */
 const $ = id => document.getElementById(id);
@@ -920,40 +979,83 @@ function takePhoto() {
   $("fileInput").click();
 }
 
+function uploadPhotos() {
+  if (!S.started) { openSheet(); return; }
+  $("uploadInput").click();
+}
+
+/* Save one photo into a shot. live = taken with the camera just now
+   (use live GPS/compass); otherwise it came from the phone's files and
+   keeps its own date and GPS from the photo's EXIF when it has them.      */
+async function storePhoto(file, sh, live) {
+  await idbPut(pk(sh.key), file);
+  const ex = readExifBasics(new Uint8Array(await file.slice(0, 256 * 1024).arrayBuffer()));
+  const gps = ex.gps || (live && gpsCache ? { ...gpsCache } : null);
+  S.photos[sh.key] = {
+    time: ex.time || (live ? new Date().toISOString() : new Date(file.lastModified || Date.now()).toISOString()),
+    gps,
+    heading: live && heading != null ? Math.round(heading) : null,
+    source: live ? "camera" : "file",
+    orig: file.name || ""
+  };
+  if (live && sh.pipe != null && !sh.close && S.pipes[sh.pipe].dir == null && heading != null) {
+    S.pipes[sh.pipe].dir = Math.round(heading) % 360;
+  }
+  addThumbnail(file, sh);
+}
+function advanceToNextEmpty() {
+  let next = shots.findIndex((s, i) => i > S.index && !S.photos[s.key]);
+  if (next === -1) next = Math.min(S.index + 1, shots.length - 1);
+  S.index = next;
+}
+
 $("fileInput").addEventListener("change", async e => {
   const file = e.target.files[0];
   e.target.value = "";
   if (!file) return;
-  const sh = shots[S.index];
   try {
-    await idbPut(sh.key, file);
+    await storePhoto(file, shots[S.index], true);
   } catch (err) {
     alert("Could not save the photo on this phone: " + err.message);
     return;
   }
-  S.photos[sh.key] = {
-    time: new Date().toISOString(),
-    gps: gpsCache ? { ...gpsCache } : null,
-    heading: heading != null ? Math.round(heading) : null
-  };
-  // Pipe wide shot: fill direction from compass if still empty
-  if (sh.pipe != null && !sh.close && S.pipes[sh.pipe].dir == null && heading != null) {
-    S.pipes[sh.pipe].dir = Math.round(heading) % 360;
-  }
-  save();
-
   const btn = $("camBtn");
   btn.classList.remove("bounce"); void btn.offsetWidth; btn.classList.add("bounce");
   if (navigator.vibrate) navigator.vibrate(30);
-
-  addThumbnail(file, sh);
-  // advance to the next shot without a photo
-  let next = shots.findIndex((s, i) => i > S.index && !S.photos[s.key]);
-  if (next === -1) next = Math.min(S.index + 1, shots.length - 1);
-  S.index = next;
+  advanceToNextEmpty();
   save();
   updateUI(true);
   $("main").scrollTop = 0;
+});
+
+/* From files: first photo goes into the current shot, the rest fill the
+   next empty shots in order (oldest photo first).                          */
+$("uploadInput").addEventListener("change", async e => {
+  const picked = [...e.target.files];
+  e.target.value = "";
+  if (!picked.length) return;
+  // order by date taken (from the photo's EXIF), then by file date
+  const keyed = await Promise.all(picked.map(async f => {
+    const ex = readExifBasics(new Uint8Array(await f.slice(0, 256 * 1024).arrayBuffer()));
+    return { f, t: ex.time ? Date.parse(ex.time) : (f.lastModified || 0) };
+  }));
+  const files = keyed.sort((a, b) => a.t - b.t).map(k => k.f);
+  const targets = [S.index];
+  for (let i = S.index + 1; i < shots.length && targets.length < files.length; i++) {
+    if (!S.photos[shots[i].key]) targets.push(i);
+  }
+  if (S.photos[shots[S.index].key] && !confirm(`Replace the photo already in "${shots[S.index].label}"?`)) return;
+  let done = 0;
+  for (let n = 0; n < targets.length; n++) {
+    try { await storePhoto(files[n], shots[targets[n]], false); done++; }
+    catch (err) { alert(`Could not save ${files[n].name}: ${err.message}`); break; }
+  }
+  S.index = targets[Math.max(0, done - 1)];
+  advanceToNextEmpty();
+  save();
+  updateUI(true);
+  const left = files.length - done;
+  toast(left > 0 ? `Added ${done} · ${left} didn't fit (no empty shots left)` : `Added ${done} photo${done > 1 ? "s" : ""}`);
 });
 
 /* ═══════════════ THUMBNAILS ═══════════════ */
@@ -991,7 +1093,8 @@ async function rebuildThumbs() {
   let any = false;
   for (const sh of shots) {
     if (!S.photos[sh.key]) continue;
-    const blob = await idbGet(sh.key).catch(() => null);
+    const blob = await idbGet(pk(sh.key)).catch(() => "ERR");
+    if (blob === "ERR") continue;                 // read error: keep the record
     if (!blob) { delete S.photos[sh.key]; continue; }
     any = true;
     addThumbnail(blob, sh);
@@ -1015,6 +1118,7 @@ function openSheet() {
   $("sheetExtra").style.display = S.started ? "" : "none";
   renderMode();
   renderTable();
+  renderRestore();
   $("sheet").classList.add("open");
   $("sheet").scrollTop = 0;
 }
@@ -1079,7 +1183,7 @@ async function changePipeCount(d) {
     const p = S.pipes[n - 1];
     const hasData = keys.some(k => S.photos[k]) || p.size || p.mat || p.src || p.dir != null;
     if (hasData && !confirm(`Remove Pipe ${n} and its photos and data?`)) return;
-    for (const k of keys) { if (S.photos[k]) { delete S.photos[k]; await idbDel(k).catch(() => {}); } }
+    for (const k of keys) { if (S.photos[k]) { delete S.photos[k]; await idbDel(pk(k)).catch(() => {}); } }
     S.pipes.pop();
   }
   shots = buildShots();
@@ -1120,17 +1224,103 @@ function jumpTo(key) {
 }
 
 async function newStructure(skipConfirm) {
-  if (!skipConfirm) {
-    const n = Object.keys(S.photos).length;
-    if (!confirm(`Start a new structure?${n ? ` This clears ${n} photo(s) from the phone — export the ZIP first.` : ""}`)) return;
+  if (S.started) readSheet();
+  if (!skipConfirm && S.struct) {
+    if (!confirm(`Start a new structure?\n\n${safeStruct()} stays saved on this phone — open it again from Restore.`)) return;
   }
-  await idbClear().catch(() => {});
+  await saveSessionNow();
   S = newSession();
   shots = buildShots();
   save();
+  await pruneOld();
   await rebuildThumbs();
   openSheet();
 }
+
+/* ═══════════════ RESTORE ═══════════════ */
+async function renderRestore() {
+  const box = $("restoreList");
+  const all = (await sesAll().catch(() => [])).sort((a, b) => (b.updated || 0) - (a.updated || 0));
+  if (!all.length) { box.innerHTML = `<div class="derived">No saved structures on this phone yet.</div>`; return; }
+  box.innerHTML = `<table class="ptable">${all.map(s => {
+    const n = Object.keys(s.photos || {}).length;
+    const when = new Date(s.updated || Date.now());
+    const cur = s.id === S.id;
+    return `<tr>
+      <td><b class="mono">${esc(s.struct || "—")}</b>${cur ? ` <span class="cam-dot">● open</span>` : ""}
+        <div class="derived">${when.toLocaleDateString()} ${when.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })} · ${n} photo${n === 1 ? "" : "s"} · ${(s.pipes || []).length} pipe${(s.pipes || []).length === 1 ? "" : "s"}</div></td>
+      <td class="num" style="white-space:nowrap">
+        ${cur ? "" : `<button class="mini-btn" style="height:36px" onclick="openSaved('${s.id}')">Open</button>
+        <button class="mini-btn" style="height:36px;background:rgba(255,59,48,0.9)" onclick="deleteSaved('${s.id}')" aria-label="Delete">🗑</button>`}
+      </td></tr>`;
+  }).join("")}</table>`;
+}
+async function openSaved(id) {
+  if (S.started) readSheet();
+  await saveSessionNow();
+  const all = await sesAll().catch(() => []);
+  const s = all.find(x => x.id === id);
+  if (!s) { alert("That structure is no longer on this phone."); renderRestore(); return; }
+  S = s;
+  shots = buildShots();
+  S.started = true;
+  save();
+  await rebuildThumbs();
+  $("sheet").classList.remove("open");
+  updateUI(true);
+  toast(`Opened ${safeStruct()} · ${Object.keys(S.photos).length} photo(s)`);
+}
+async function deleteSaved(id) {
+  const all = await sesAll().catch(() => []);
+  const s = all.find(x => x.id === id);
+  if (!s) return renderRestore();
+  if (!confirm(`Delete ${s.struct} and its ${Object.keys(s.photos || {}).length} photo(s) from this phone?\n\nThis can't be undone.`)) return;
+  await deleteStructureData(s);
+  renderRestore();
+}
+
+/* Restore from an MH Capture ZIP (the normal export works as a backup). */
+function restoreFromZip() { $("restoreInput").click(); }
+$("restoreInput").addEventListener("change", async e => {
+  const file = e.target.files[0];
+  e.target.value = "";
+  if (!file) return;
+  if (typeof JSZip === "undefined") { alert("ZIP library did not load (no signal?). Try again with a connection."); return; }
+  try {
+    const zip = await JSZip.loadAsync(file);
+    const jsonName = Object.keys(zip.files).find(n => /(^|\/)mhcam_session\.json$/i.test(n));
+    if (!jsonName) { alert("This ZIP wasn't made by MH Capture (no mhcam_session.json inside)."); return; }
+    const dir = jsonName.slice(0, jsonName.lastIndexOf("/") + 1);
+    const pack = JSON.parse(await zip.file(jsonName).async("string"));
+    const sess = pack.session;
+    if (!sess || sess.v !== 1) { alert("Backup format not recognized."); return; }
+    if (S.started) readSheet();
+    await saveSessionNow();
+    sess.id = newId();
+    sess.started = true;
+    const photos = {};
+    let missing = 0;
+    for (const [key, meta] of Object.entries(sess.photos || {})) {
+      const fname = (pack.files || {})[key];
+      const zf = fname && zip.file(dir + fname);
+      if (!zf) { missing++; continue; }
+      const blob = await zf.async("blob");
+      await idbPut(`${sess.id}/${key}`, new Blob([blob], { type: "image/jpeg" }));
+      photos[key] = meta;
+    }
+    sess.photos = photos;
+    S = sess;
+    shots = buildShots();
+    save();
+    await saveSessionNow();
+    await rebuildThumbs();
+    $("sheet").classList.remove("open");
+    updateUI(true);
+    toast(`Restored ${safeStruct()} · ${Object.keys(photos).length} photo(s)${missing ? ` · ${missing} missing` : ""}`);
+  } catch (err) {
+    alert("Could not read that ZIP: " + err.message);
+  }
+});
 
 /* ═══════════════ EXPORT: CSV / SUMMARY ═══════════════ */
 function csvCell(v) {
@@ -1214,18 +1404,22 @@ async function exportZip() {
   const folderName = `${safeStruct()}_${S.date}`;
   const zip = new JSZip();
   const folder = zip.folder(folderName);
+  const files = {};
   for (const sh of have) {
-    const blob = await idbGet(sh.key).catch(() => null);
+    const blob = await idbGet(pk(sh.key)).catch(() => null);
     if (!blob) continue;
     const meta = S.photos[sh.key];
     folder.file(fileName(sh), await injectExif(blob, exifDescription(sh), meta));
+    files[sh.key] = fileName(sh);
   }
   folder.file(`${safeStruct()}_data.csv`, buildCSV());
   folder.file(`${safeStruct()}_summary.txt`, buildSummary());
+  // Lets this same ZIP be loaded back into MH Capture (Data → Restore from ZIP)
+  folder.file("mhcam_session.json", JSON.stringify({ app: "MH Capture", saved: new Date().toISOString(), session: S, files }, null, 1));
   const out = await zip.generateAsync({ type: "blob" });
   download(out, `${folderName}.zip`);
   setTimeout(() => {
-    if (confirm(`ZIP saved: ${folderName}.zip\n\nStart the next structure? (clears these photos from the app)`)) newStructure(true);
+    if (confirm(`ZIP saved: ${folderName}.zip\n\nStart the next structure? ${safeStruct()} stays saved under Restore.`)) newStructure(true);
   }, 800);
 }
 
@@ -1234,7 +1428,7 @@ async function shareAll() {
   const files = [];
   for (const sh of shots) {
     if (!S.photos[sh.key]) continue;
-    const blob = await idbGet(sh.key).catch(() => null);
+    const blob = await idbGet(pk(sh.key)).catch(() => null);
     if (!blob) continue;
     const ex = await injectExif(blob, exifDescription(sh), S.photos[sh.key]);
     files.push(new File([ex], fileName(sh), { type: "image/jpeg" }));
@@ -1286,6 +1480,53 @@ function dmsRat(dec) {
   const a = Math.abs(dec), d = Math.floor(a), mf = (a - d) * 60, m = Math.floor(mf);
   const s = Math.round((mf - m) * 60 * 10000);
   return leRat(d, 1).concat(leRat(m, 1), leRat(s, 10000));
+}
+/* Read date taken + GPS from a photo's own EXIF (used for uploaded files). */
+function readExifBasics(u8) {
+  const out = { time: null, gps: null };
+  try {
+    let p = 2;
+    if (u8[0] !== 0xFF || u8[1] !== 0xD8) return out;
+    while (p + 4 < u8.length && u8[p] === 0xFF) {
+      const mk = u8[p + 1], len = (u8[p + 2] << 8) | u8[p + 3];
+      if (mk === 0xDA) break;
+      if (mk === 0xE1 && u8[p + 4] === 0x45 && u8[p + 5] === 0x78 && u8[p + 6] === 0x69 && u8[p + 7] === 0x66) {
+        const t = p + 10, le = u8[t] === 0x49, end = p + 2 + len;
+        const r16 = o => le ? (u8[t + o] | (u8[t + o + 1] << 8)) : ((u8[t + o] << 8) | u8[t + o + 1]);
+        const r32 = o => (le ? (u8[t + o] | (u8[t + o + 1] << 8) | (u8[t + o + 2] << 16) | (u8[t + o + 3] << 24))
+                             : ((u8[t + o] << 24) | (u8[t + o + 1] << 16) | (u8[t + o + 2] << 8) | u8[t + o + 3])) >>> 0;
+        const tags = ifd => {
+          const m = {}, n = r16(ifd);
+          for (let i = 0; i < n; i++) { const e = ifd + 2 + i * 12; if (t + e + 12 > end) break; m[r16(e)] = { type: r16(e + 2), count: r32(e + 4), at: e + 8 }; }
+          return m;
+        };
+        const str = tg => { const o = tg.count > 4 ? r32(tg.at) : tg.at; let s = ""; for (let i = 0; i < tg.count - 1; i++) s += String.fromCharCode(u8[t + o + i]); return s; };
+        const rat = o => { const d = r32(o + 4); return d ? r32(o) / d : 0; };
+        const ifd0 = tags(r32(4));
+        if (ifd0[0x8769]) {
+          const ex = tags(r32(ifd0[0x8769].at));
+          const dto = ex[0x9003] && str(ex[0x9003]);
+          const m = dto && /^(\d{4}):(\d{2}):(\d{2}) (\d{2}):(\d{2}):(\d{2})/.exec(dto);
+          if (m) { const d = new Date(+m[1], m[2] - 1, +m[3], +m[4], +m[5], +m[6]); if (!isNaN(d)) out.time = d.toISOString(); }
+        }
+        if (ifd0[0x8825]) {
+          const g = tags(r32(ifd0[0x8825].at));
+          if (g[2] && g[4] && g[2].count === 3 && g[4].count === 3) {
+            const dms = tg => { const o = r32(tg.at); return rat(o) + rat(o + 8) / 60 + rat(o + 16) / 3600; };
+            let lat = dms(g[2]), lon = dms(g[4]);
+            if (g[1] && u8[t + g[1].at] === 83) lat = -lat;   // 'S'
+            if (g[3] && u8[t + g[3].at] === 87) lon = -lon;   // 'W'
+            let alt = null;
+            if (g[6]) { alt = rat(r32(g[6].at)); if (g[5] && u8[t + g[5].at] === 1) alt = -alt; }
+            if (lat || lon) out.gps = { lat, lon, alt, acc: null };
+          }
+        }
+        return out;
+      }
+      p += 2 + len;
+    }
+  } catch (e) {}
+  return out;
 }
 function readOrientation(u8) {
   try {
@@ -1522,9 +1763,19 @@ function requestCompassPermission() {
     );
   }
 
-  S = loadSession() || newSession();
+  // Ask the browser not to clear our storage when the phone is low on space
+  if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
+
+  S = loadSession();
+  if (!S) {
+    // localStorage lost? fall back to the newest structure saved in IndexedDB
+    const all = (await sesAll().catch(() => [])).sort((a, b) => (b.updated || 0) - (a.updated || 0));
+    S = all[0] || newSession();
+  }
+  await migrateOldPhotos().catch(err => console.warn("migrate:", err));
   shots = buildShots();
   await rebuildThumbs();
+  await saveSessionNow();
   updateUI(false);
   if (!S.started) openSheet();
   else if (Object.keys(S.photos).length) toast(`Restored ${safeStruct()} · ${Object.keys(S.photos).length} photo(s)`);
