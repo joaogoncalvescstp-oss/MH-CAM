@@ -374,6 +374,9 @@ input[type=file] { display: none; }
 .big-btn:active { opacity: 0.8; }
 .big-btn.gold { background: var(--gold); color: var(--big-rivers-blue); }
 .big-btn.blue { background: var(--sky-blue-web); color: white; }
+.rep-row { display:flex; align-items:center; gap:10px; padding:8px 2px; border-bottom:1px solid rgba(255,255,255,0.08); flex-wrap:wrap; }
+.rep-row input { width:22px; height:22px; flex:none; accent-color: var(--gold); }
+.rep-row .derived { flex-basis:100%; margin-left:32px; margin-top:-4px; }
 .big-btn.red  { background: rgba(255,59,48,0.90); color: white; }
 .btn-row { display: flex; gap: 10px; }
 .btn-row .big-btn { flex: 1; }
@@ -650,6 +653,23 @@ input[type=file] { display: none; }
       <button class="big-btn red" onclick="newStructure()">New structure</button>
     </div>
 
+    <div class="card" style="animation:none" id="reportCard">
+      <div class="card-title">Report (.xlsx) — when done collecting</div>
+      <div class="derived" style="margin-bottom:8px">Survey cut-sheet header (city logo · title · Public Works / Land Surveying block · job &amp; crew footer). One page per structure with labeled photos, plus a Data sheet.</div>
+      <div class="grid2">
+        <div class="field"><label for="repJob">Job</label><input id="repJob" autocomplete="off" placeholder="e.g. PELHUM P-1500"></div>
+        <div class="field"><label for="repTitle">Report title</label><input id="repTitle" autocomplete="off" placeholder="Manhole As-Built Report"></div>
+        <div class="field"><label for="repBy">Report by</label><input id="repBy" autocomplete="off"></div>
+        <div class="field"><label for="repLead">Crew lead</label><input id="repLead" autocomplete="off"></div>
+        <div class="field full"><label for="repCrew">Crew</label><input id="repCrew" autocomplete="off" placeholder="initials, e.g. JPG, KMN, DT"></div>
+        <div class="field"><label for="repInst">Instrument</label><input id="repInst" autocomplete="off" placeholder="optional, e.g. Leica Disto"></div>
+        <div class="field"><label for="repWx">Weather</label><input id="repWx" autocomplete="off" placeholder="optional"></div>
+      </div>
+      <div class="card-title" style="margin-top:12px;font-size:12px">Structures in the report</div>
+      <div id="repList"><div class="derived">Loading…</div></div>
+      <button class="big-btn gold" style="margin-top:12px" id="repGo" onclick="buildReport()">📊 Build report (.xlsx)</button>
+    </div>
+
     <div class="card" style="animation:none">
       <div class="card-title">Restore</div>
       <div id="restoreList"><div class="derived">Loading…</div></div>
@@ -728,8 +748,8 @@ const DECLINATION = -5.35;
 /* ── VERSION BADGE ─────────────────────────────────────────────────────────
    Bump APP_VERSION on every push. Each version shows its own sci-fi emoji,
    so a glance at the top-right corner tells you the new build is live.     */
-const APP_VERSION = "2.5";
-const APP_BUILD   = "2026-12-19 13:20";
+const APP_VERSION = "2.6";
+const APP_BUILD   = "2026-12-19 14:30";
 const VERSION_EMOJI = ["🚀","🛸","👽","🤖","🪐","👾","🛰️","☄️","🌌","🔭","🧑‍🚀","🌠"];
 function versionEmoji() {
   const [maj, min] = APP_VERSION.split(".").map(Number);
@@ -1438,6 +1458,7 @@ function openSheet() {
   renderMode();
   renderTable();
   renderRestore();
+  renderReportCard();
   renderRecStatus();
   $("sheet").classList.add("open");
   $("sheet").scrollTop = 0;
@@ -1653,6 +1674,9 @@ function csvCell(v) {
   return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
 }
 function buildCSV() {
+  return "\uFEFF" + buildRows().map(r => r.map(csvCell).join(",")).join("\r\n") + "\r\n";
+}
+function buildRows() {
   const head = ["Structure","Item","Direction_deg","Direction","Size_in","Material","Flow","From_To","Other_Structure","Other_Structure_Source",
                 "AsBuilt_Rim_Elev_ft","AsBuilt_Invert_Depth_ft","AsBuilt_Invert_Elev_ft","Entered_As","Photos","Notes","Crew","Date",
                 "Photo_Est_in","Photo_Est_Nominal_in","Photo_Est_Confidence_pct",
@@ -1689,7 +1713,7 @@ function buildCSV() {
       st ? st.name : "", "", dRim, "", "", db && db.elev != null ? f2(db.elev) : "", db && db.depth != null ? f2(db.depth) : "",
       "", dOK ? dif(b.elev, db && db.elev) : "", dif(b.depth, db && db.depth), "", ""]);
   }
-  return "\uFEFF" + rows.map(r => r.map(csvCell).join(",")).join("\r\n") + "\r\n";
+  return rows;
 }
 function buildSummary() {
   const L = [];
@@ -1803,6 +1827,385 @@ async function shareAll() {
   } else {
     alert("This browser can't share files. Use ZIP instead.");
   }
+}
+
+/* ═══════════════ REPORT (.xlsx) ═══════════════
+   Built after collecting, on the Saint Paul Survey cut-sheet header
+   (PEL-1500 Trench 3 template): city logo left, underlined title centre,
+   Department of Public Works / Land Surveying block right, job/crew footer,
+   Red Hat Text, green column headers and blue bars.
+   Sheet "Report": one page per structure (table + labeled photos).
+   Sheet "Data": every row of every structure (same columns as the CSV).   */
+const REPORT_LOGO = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAA4QAAAFhCAMAAAAfhpQRAAAAwFBMVEXW2N8iYcpNVXQeYLEXPr5qcYsgLluUmKsWHjsbJEweT6YmcOZ8gplVVf8aPIK+wMxVqv9VVaoAqv8qVX8fYsUAP/8AqqpVqqoAAAATHUYjZ9P+/v4VIEsAAFUSHUUAAD4UHUcLFD0UHUYAAH4THUYlbeEAAP8iZc8CVaoiZMkAVf8iY8YTHUYAf/8THUYiZc4iZdAYM28APT0DDDg/f78iZMs/f/8Af38kZLYUGkg7Q2YuN1sQJEsA//+4u8elqbjRy3ThAAAAQHRSTlP/FP8PBP///wsb////A///AwMDBkAEAwMA/v3//gNTBDD/aQKy/gG1A1ADMJICzYzO/wT/BGwEAg8T//8QAf//DOjosAAAKIBJREFUeF7tnel64rzSriFzunuN37f3lsEkIQQDYQgdQifpJN3nf1b7kkdVSfLEICc895+13sYYYnxbUqlUagkAgFNaTj8dAAAJAXANWkIAHAMJAXAMJATAMZAQAMdAQgAcAwkBcAwkBMAxkBAAx0BCABwDCQFwDCQEwDGQEADHQEIAHAMJAXAMJATAMZAQAMdAQgAcAwkBcAwkBMAxkBAAx0BCABwDCQFwDCQEwDGQEADHQEIAHAMJAXAMJATAMZAQAMdAQgAcAwkBcAwkBMAxkBAAx0BCABwDCQFwDCQEwDGQEADHQEIAHAMJAXAMJATAMZAQAMdAQgAcAwkBcAwkBMAxkBAAx0BCABwDCQFwDCQEwDGQEADHQEIAHAMJAXAMJATAMfUlfLz+BDw6vrwAFFNfQgDAVqgt4evt1W3jubq92cpVAmCH1JTwWlz5n4Jb0dvh1QNgC9SX0PsUXEFC0HTqS+h/Bgl9SAgaDyQEwDGQEADHQEIAHAMJAXAMJATAMZAQAMdAQgAcAwkBcAwkBMAxkBAAx0BCABwDCQFwDCQEwDGQEADHQEIAHAMJAXAMJATAMZAQAMdAQgAcAwkBcAwkBMAxkBAAx0BCABwDCQFwDCQEwDFNktDfflFvVOAGzadJEu4ASAiaT5Mk/P176xpCQtB8GiThn273z7Y7pJAQNJ8GSdjqdluQEBwejZHQ7x91u0f9LVuIlhA0n8ZI6Hln3e7btgeFkBA0n8ZIGLaEp2gJweHRHAlX593uX0gIDo/GSOghMAMOlKZI6MshYbf729tuZAZjQtB8miJhf/VDSni+6m81NgMJQfNpiIRn5+fSwW73z/nZNi2EhKD5NELCMCiTcL7aYo8UEoLm0wQJ/f5RK5Nwq/MUkBA0n0ZIGI0Hd9EUQkLQfJoh4SkkBIdLEyT0vDO1O3q0xWkKtISg+TRCQr+vSNhCdBQcFs2QUGbLJGx1ORNaQtB8ICEAjoGEADgGEgLgGEgIgGOaISGNjiJtDRwUTZDQX72p84S/t5g8iugoaD4NkND3SOpot7XF2fqtSNi77vXSX7LXu76u/rP2KNeDMqe4Jm/S36G+fG14PYEcxz5Z/m0VyfsoQuF5y1yEiAH/moVvJR9u/8UKrjG5POV+tRo0QMJoOa/K9pb2bizhIPn9Xi9eb95fL+Jfv46IO6aU142jtNFfGecS+v7qL5fwfLWtbSk2lDBU7vXq9u5uEefxLO7ubq9uHuXDufhpnHJ9xbgpcU+90vdc8LdckNftZ6Qfzo7jX6wUJb58eN0KuHx9lcf1Sjw+LvmpwnfmwD7cdvgNPa92GH35stwfXhnXEvre6og72O0erbYUndlIQmnZzWzheb7yTPDlfyxm4e9V5vaRh4kr9lDxvaKbSFyLWxKg8m+iR0LCQNyo+X2+d0Vfz3hXr6V/J9S+2WWN6+x72vPAAPt+FqILWfQ4G4gFC9b5t7lv6okbevFuyV+d8MiusXfD+hM9cnn8WeE3rYdbCX1v9aas51WWM731a9weOptI2BPiamH5Fr7v3YW3T4mnuBiIOx7w9a+Md4UCl9DLl9DT76CEdyIrkzBp4auw2J6E8kLObgo07IlL7estZGfESo8+oaSzpmFhsYTk8nxJCX1/dWZUMKw287aN1nATCcUVf/4Sytw+IcY2YVH0zKwsob+4MD8RGi2h53m+N3staNdm2qxV/g+7NQnpL/4FW0Lf807VqQlG61T+PhtSW8KBuJwVfrzv3V0Wd6auDfeQ510WdG0qS8h7mp+jJQyRfem8LgV5jMRvuct7ByQsid9/+6OPBlVaZxvXAq4r4UBcaF1IE743ey8cKBjuIWlM/kiouoS2TlfTW8JQw5m9Z6BdiYjLHAshYSl8r5/XDMacbjoyrCuheM3tiirIp3gulnvIe82fVKghoWcOznwGCXPHW++mgas/yxlVQ8Iy+J5nHQ2q/N2wS1pTwkFpB+VT/O4918KBMfhhiRWk1JKQR29CPoWEdguvxZV5VJITYIaEJfC9s3/ld0XTJb6bdUnrSdgzjuLs8Mi2iim0F7LIV7eehKaTfg4JrT+VIbYc9WBzAsyQsBi/T5JFc9nMwloS8p+wgPw5q54+PxGTP0tRT0L/LtCGmp9EQs+zPJX0+Yn4KWbvz0PCQqo4KFNJNwjP1JLQ/OwNZ+kNsJk3xsAYlol6sbmDwnoSmoZKn0VC8ygvp1fCZk4VIGER1Rzsdlu/61tYR0JDQ+h7Ml8tTF7TTFy850XX83q2eb3YuhIaxppNkVA+xTJMd4kx9c4UW06eYrYAMyQs6r155fuiEa23whk7G3Uk1Ob1/MXtzWto2uvrze0dixXZn8chF/bvlhffqy2hHpxpioQLhvajmi6ILbYcYg0wQ8Ii/JwZejP1C7DVkVAM2PTEbWhTrxfnqL1f3WX3T0ESozW0F99EFWbHCtPWUti9mSehuNGhqVoLwxFF2T6mPCE/uooZlzczfqcY8uGCnMQ6e4AZEubj90vNTVD+FIm9zZaQd4CuxCBbSTYI197cJNk0+QNCmbKWM9+YO0tRc0woB5sLZfljwRSFiTv1Yvp3ZYwzwJP1/NmgN1CRl5FP3mgd9PyH2MK2rAES5sL2nShL3a2aarWEdHnCneBRO3mP38S3au6AULsZ7mgaziJnNFlfQt6ty20JiReSHp3W9O+0IwZlktZ1CbUc6oE2+DY9legVY42nbeUIJMzD7xsWLpWhZoi0hoTsB/RvTeuywxUWvnlynETpyD3kX9EVNnnjyQ0kZDdzroQGaHe0KL3OhtYSGhYyDNh8rDYo5CdZsM6prZmGhPkWVh4QxsGZerncW5BwJkyrZgY98TorynoR4pVejNdH8t95d/gmEsr8tWzpTnMl1FzhszYstuzP9AWAxgApJMyB7AZajXod0s0l9LwLcw0G2SctWFjHRJJZymxRjj1rZjMJ1dFVcyXkDyl96pQ9xG7YP9gCzJDQjq+XkylPrcIzNSTU+lF34SJ6tdhTTPHY6IJGHm5EucWmkg0lXERzKnUCM/vrjhZJyB9id+KS5x+ZH4OQMEfCfsHipTz+1JksrCGh1of0vFna5D1eq2vpC8oy9MQVuRaLcJE9/Sdr2ZINJVTCts1tCfXnHS8vQR8IV+KSXVLLgAAS2ucL6kZlIurEZmpJeM0j577n3c2ubtK0/d5jUVWUGBrtv5VF2uiSAHsW8oYSKrdncyXU6ujQ9AXtISY772xdk7lCASTMkXCDhrDbbdVoCutIaFwJHyaOLu5mtzdJq1hYhVKLwIcS01GOfRpuUwmz4ExjJbwWr/Rx59+SIBjLfQ8VLbosEZDQOnHu/S4/AjRRoymsI2HOIopIxcXsNiqOl98e8tBeGOzXDLdlvRXdbSWqmcWnboiEs2uG0KsXsItBJmyjYJOhB2sqi1xu7F1c6IkGs79AjZkNQqMRf6sncteRUAgam9AJVbyV2Vu5GmqhvZ58A12ZY00grSihf0crJErixYUNkZCnrYlrrZDWgqzT5bnvyaQgHVUb1/ZCQitkZ/o6vNnPbaGWhKXWE8rqo1ePORZyixaxsHyhvWWao7KEhrqK0UR7MyT0FjNKWk85hT+QaO57/FNqo2pTNUNIaPOhf1pHPJXTylvF1JKw7Mp6319cyYCnBZrdkdwsWjDCXBKzhoT6eo3orm6IhGwpk2lxJskM155CydOKdTBMVVAhoVXCjcIykuqhmXoSil6vVK01maZ5YbFQSz1O5+X5TWSepajeEvIhVFICoikSFsGHXCyJNRmQ8V6qKcAMCW1s3BvtVu+P1pTQEDOwPVoWlkVtbHl+dodp9S7MWcjVJXw3VUS6aU5LWAhJH9LGBMkKiwEfVRsqFEBCMxtOEkacVg3N1JUwENfaajfL32UuCq8FL9PAH5/9spS5qC7hwDS3snil3dSitVc8KrW1BO5C2E/F5ycy1bTlYXoFUkhouVlXNdYRcirHR+tKKLlalNobyl+YZgx5p2nxfvmYwGbHzGUuakgorgf6phd3n6Q7ylZHa1MRV48X8fW7eGRb5egVCiChjZrrJ1Rahc9TxgYS9kRPLqEvXr1hXlzPJuVJheDCm6h67mjYUgx4smpU21q9Jk1tCfmAkLfqNDOG/cpaBVJIaKFqZRkjVScpNpAw2hlNlpQpNFFfC6G1Y7PZ7DZmNuM9XVMZ2zotoXFyxb9tvoS+p211xmK9i9v0+t3ObrVEG7bnEiQ0spUhYfX80U0kjKfiL26uwjktS8XDqLHRNt7i+ad5pcaMCaS1JJQx2fzOQiNbQn/B84b0shZ5pdq0fdIgoUXCjWcJw8hMxZnCzSSUe6XHk4C5KtJMj2hb0AodZ99UxraehOKxoHh4AyX0vdsLnvSQW5tHhweYS0vIlnfyLskXS1vbSlym2z2vGB7dVELJoJdsrD4IVTT0TnmBIlvpdhuGBNKaEopra8XvkIZJKPOObvW9ekvlLGVoIVy9ypRl9xgWyPrqEva1nenr8Gd/ErK00F7vOm4VX69Y9iLP/temsoowZQbXlTAwb2KU0CwJF3dhBq7WmbfvHWBBK9PGMyLMWU184MmP+motoVdyB5h8qoZH67eEA2N2du86nI9gnU1eh8a8LWgeJUI7BXvWp/No+a2IMwn9GS9gehkv0NST4APuUBGGUTlbE2pKqdCulFY36otJ6G1jhqJbuQxwbQkH4urdtgFej4c/tO6QtXS7BUMCad2WsCA4405CbRVFOHg2rsrMLbttRgsw046mJc2bDgn1ml6Q0ETrrOihSKkroYzOyexsy1Kl69xCLDXuIS2+t4GEuZ/vTkJe/DevfCmrzVMMDzBrKwUNfQ29y6AlEH4hCcP9jOrWOqS0zqy7I5mDsrbysPnEv8/s0dIYPg7IM5S3hLQ0Sim071m/JcwNzriT0LJaxEB+2W0zbDin7Qpp+Lt5vR+DqF9Iwv6q31+d1YnD6PyW5+qXuq/DYGA9CQfRo1jOXxk1ZBMBtB9TbX4iQi9zsYmEOcGZzyChyNs7wB6aob0WbUQwo/2aa638pGGm6MtI6HtH5+fn51tIWgtXM8lzHZWuNlNPQiXMP3uXC5vY47rH15uS2ihaaI9O1Cewu4nH9zaRMKf2xaeQkJW1MF8/egF5aEbfkk5WfU0qyMqi6hdsjtA0buQSGrYEUCjoXtlp1XtnhR7DilWWOd9CIvfRqmRbWEtC9f73vVkYRM9EHMj/y35Atb3V1k/wJeUxbPDKZ7I2ktDeGn8CCTV/7tia/Ag+T0QDzIYYcTjIT9Fqa5gKZWgt4W7YuYRvp7QNPF+tfph7pq0je1INm2RsnZZMIq0jIetO+t7sipWguOGLFdQbwLDo1AivCcNmKTaT0Bqc+QQSlpzjozsK6O0YLyMikRtNXl5cvt6w7NNwRGCY0GcS3hm2iVMoqMfurCXUpgdbnuevzEvsj1Yrm4Wn2islJwxrSKg/Q31vkVUdfZc53awrRDdN4WUmXq/TRUwZ749s0MIDFxtKKB7NmTPNl1Cv/9FLFjGpXPDeyIJO+fdMS5zTH860NsaQRk8lLELdAKQSO28JaTsoN6C3lD5seb6tQrc0jo0pdyehuDBsKRiVOpSY1lSovVGtEJGlTp42cmTxvU0lNP8dn0BCVptH7gViQot/8gBzxawb44K0ShLaCzkXsVcJW1En0jdO3P9Y+badtOVmMG+nZCy5MwkHjyXLy2SQ/Gst9diyM70eQ6UpMRtLaC5M2viWsOxDTCtMySsUlCjMquAvLgyBla8o4Vs/7AeYk7njDV/O9L5q67e8Wn2yNH9XEpp7Mfmo9hTu9pXBZqRZk7mxhObgTOMl1HLfS1dH5o+7njbszsP4rPyCEia7mxnWFrZOj+IJs/4bC9uc+lGWjE+6pLuSUIhLsgi2GNqP4Z2gCptN0EHJ5hIagzNNl1CPLdsj/yxJW+v4FywoIZjnk7+ghEoZ+1M2b/iWzjnwceGf7BW1KdydhHIr9eKaFik8qMYniU2r5mP4dBjJKdmChKa7sOkSarFle6KNPhXIR4+9i5JDC9unfA0J1Yq/at5nf0XS2M7leDBuCllBqKzAGmlAS9ZdqxEdFdfiYmYMn5lgIxEttGdbyBbCbhFSt20bEorBJX+eNF1Cbf2EPe6vhbENvY7XchbaTP8aEqoWqo2X75NJB6WN5IW61QnBrKdadoV9HQnDPXj5NISNGav9W6qSWoSW8EBuou1IqDXMDZfQ8BDL2e6D5+hqFQoG4prnxej4lr6oXORRPBpR+kTNnaLIbGP1CpVawHHUNBr60U0MSbczbT3LOlhPwlBDWWmt6CegORhRWQvyJvvOZyFsRpEcvRUJ9eBMwyXUavPYwjLRU4wnPJiOvir4Hf27G9uatS8jYTYhQXedV8d+pI2kEtKl9PFkYckBYf0EbiHX2RS1hr43e9We06wOWO7DUV/7q4TotiOh3rTcWe+4hH1ul83Q5m2SXXQsFIVmwufia97gwl/c5uyt9VVawmyenW4vqI79WBv5Q5mYV4vKpCUydi9hUvBwYSt36MtNtPnPpyfb5IRlDGnWanxvSxJy00tISLcXptlA5dHKvJRZyqTFlvPfpM/Hm7JehLiZmX9GWeDmImdLn2pr0hrcHU0kPGfLcdWx3w9aQ63fz+blacfzLEpE3YeE8eKJsPAorXYo/2sxk9uE8too2j1UsKskn9j3lZtIGx0VlLcwVWwL6ZEMoBISkliOvyjYCtVG6VpLCtp78h9i+qSuOQ7WE+I9+hnVEVz4I17nbzHZKx6SfIoxYSxhK5qnV76y0u1koU51RpCN/lZH+5MwqUB0cXOrbqa3kNvXS/1MEQOW4ZvbEEpeL8k7LtU3vNPXtDI0F+pbL8m2YhT1RJfmPaBU6DfKOW8B5PvdXOpldAyw61H44QOeUm3+TuE2jVe3s6ynvZjdhlc0f7Nl/nvmQn68Suw8bS2WUJtSUCXk+2AroVP2UjSS3E9LGJIUHr2+fJW/wGtyL2lrDEGjiWvZvMe/4mPUSShQcF/sS0LD0qMsPKoXjolfa52yAGXUid2jhOFvdR39ZjG96541i2PQIxT/ivR4+oaic5HX85aUqgcWLz2lf0Px8VaKvr8J+p7iD2fXL/cqJDUrQx6TYrK5sNPnU/xrW9iThC1TuD+dcdAkjEOnLZ8v3vXDucI9Sxgj11DXvs6gITTxV9yThP8yTZL2ozX3Lb1aRRy1MU4HtlxJCMBu2JOEf017SERLmlq+XlU7XnJo6MOG0xRuWkIAdoNTCcOpCDqHnyC7qqYt6sPpRUgIvhK7l9D3/lj2uY46nTw0Giev/THrGQZV/1V6+qZW7igAe2X3Enre2494sSAPdXpHXUtN7bDBs6yUOCpb5WmDtDUA9sc+JPSs1XrfbF3LsJGM19pz+mXrHUJC8CnYi4TWjd/9Fs8bjZGRGdu+EyW2kc+GlvUqcAOwR/YioQ1ZENEcl/G8swrhFzuQEDQftxL2/9qXBp7ybJk6QELQfNxKuDo3B0cl/fLbvqAlBJ8ZtxL2T23RF1ON3RqgJQTNx6mEnueX3FOiLpAQNB/HEu4aSAiaDyQEwDGQEADH7ENC++w6Ld5CyH2pdC8W3VHQfHYvoS+z1szayJcsQtlf8mXeWlkNISFoPjuX0O/756fZ7owKvrc6Oj8yCpX7knd6fmZzV8sRR9oaaDw7llDaJFcGvpkW7npy3+xzg6B+zkurtz9yMX7JxhASguazWwljm7pyWZJW8lDaJFfWv/FV9771Jd/rR5VHje4agISg+exUwtSmbrf7l1Sx8L2+bCEjC6mgceNpfKnvp2WB/2juQkLwOdmhhKpNYT2nrAvp9z1182tVUPbSeeau769+KwXymbtm0BKC5rM7CX2PiNbtdn8kwz9qExHU9FI0xeF7nqyGoaAIal0shcCMnaDa7RkEFd8ASrI7CUmzFfEnjs+EtWUoP2KNDC9FS5r8vr6bfet30SL7GhI+n9xnGK6i9fVx+jb1XfP4dCdj7VxB8knkpeQ0J3PtDelHkzcoX9fAybP+NwTjp/vxOBBiPL5/kv9bQHi8POZ5bDyfEEH+l5DwC5BcGP2Vg2NXEvq82VJKjGYDO4U/YQVg60u+l44hVYrWHNaQcGd8VD2zQZ9tMP5HfJbj+H/HJ7lfbf4UHXd8HL0hOCnWthhyjm2c8BOzIwnjwqE6Z15U6FDnb9/nW2UnyKqlZHvtDGOttozKEgZiOlEY8y4Yez25jyXZG9vKDZH+61TQpi0Q7fSDlJZtnP7jMbNQ+eip8gHZWcxM6S0+nwtxPF0/jEbL5XI0elhPX4QQY73ZjZk/h8eHhy+Xo4fwj7vn1hR9CYn6pel1JK8cILuSkG71mSEl/GuU8E/ft730r35U/t7AtiX8JR6+d1K+r8UJuSmC+fFSeb2TmRWI5TB5H/nX9PCJIP3UJzGJXxp2XhJRAvHSSU/TptpmX+37MvUzEO3s65r4/iB+KX/CvRDTh05nmHyI/D+j9YsI5dQJxvL4pXJ8p7NcHwv6p4zFNP9LSL4vldPLr53+nZ1Oe1et/udg3xK+1ZFQbte7PwmVm6PTeQlIV+1ETMjtRnRLX1H/dZQdT6V6EpP0k4iEKcvjudri/BLpV6sg4ZBIOBftkXr3hwyHndHU0LwJIRU0HN95eBHqVyslYUeV8ESslcs8XIu4y3uYQEKKcqeH9+cDeeYHz+1MNUklCZfHahCkWMLhiLTDW5BwLtaagtHfGWrIB6En4vjB2MQNOxP16OoSfozJdVySp83BAQlzJex02s/KVkxP5AFeVcLhSH3gF0vIWojNJTzJ2lKNYefhmMWOTsQk62IzhqPjrLNcWULtDVPZ6B4skDBfQtIUBs/H7F6s1BJKqbJITgkJO2QcubGEY7FWx7OaV8vph9r9PRHrnJHecDlOxaks4b0YkU7/cCT+38EqKCBhUUvYmQZpyGLMG8KKEsrj0yd+KQnVceSmEharQgK4+Q52OsNlOwknFZ9Zko0Jn/Vo0kGHZtAS5reEalP4HGiRyGotIYkDlpNQGUduLiFpfobDNEQajwvXap9wzEJQhg7s8iUeylWVkIZlwjEpD0MfFJCwQEKlKfyPPqSqKuFwNE7m2MpJOHxIx5H1JEynKAJB+tLLh/X6YbTM4jQ0DDTnsw5h95H0IbN3jMX0u3Q6RvFV+VdliiKgYZmwmWwf8IQ9JCyScDiKA6QDvSGsLKEiVTkJO520jSiWcK0zWU/joCcJKsmpPsnJdJ2GKduBEh2dM0+WD+vJdPJA5yuG8dTnh2g/KCizMuo/r5MrfRLQeZ6Qifi/B9X6qUDCIgnTgdy9IbZYtSUM77ZIgLISpuPIYglz72I1GDIV4uPk168oXW0SaUhyCf5N5/GWaU6PnOlXaD8bGrC0xR2OjN9ozsIyYRs7OuD4KCQslDC+P+aBIS2khoSddnS7lZZw+fIRNlHFErbv/4+WSJ3mgY/TvIHhSKSdvzAxdB220EpuUBCQruvDWIiTE5ntPRdiqszwpbHj4FfKy6//TS0d/XpJ/v3pV5IvpPZ0H7KTsfygQwISFkoo26J7mahFc2lC6ki4HIfxjNISysGafEOxhMd5mdBUQiVJ7f5DtJfLYzUflM6HroU4Thq851/iWJ1nH2sfqUZpjM2bOlvZTq/pIWfNQMISEi7FXI9U1JYwjoCUllC2N9KZrUkonx1C3J+cJAk8x+KS+vvxnIk2fMjazXAYqQZ4DOoUSRgoQ+ulEv5Zqsnwh8XuJWyd/z3PUrZJ7qh8KV0rTxO4+UtK7uhf9V07SOBOonvL7EaciOOxMpAxZ4kW5o4mRHdueQnleO2kjIQvT+2nlF9stHavprGuk4ULJ0/344Dnq43VeTzaRgoh5urkxYitDZH5plm33dQSKum3w7UaJ50ENFn+cNiDhKvVyktVIxKervqrdH0vlfBo1V8dJasmSAJ3y1v1V1GNqG53hxIOR1mC9XJMbq3shTrd0VCqcSUJw88pbglzb1vSxRx25Kqkabzman5P4ytkHi98ABDuledNJ52xTyiScK48DMYfSgBI9/lQ2IOEnu+fmSX80Q/3po+gEp6yl5SWUK6G2oOEnZFyr01EdusMpxtLKKMQVVrCjpwXL5ZwpM4IPCRzEzF85i+cqg9VlHEiskLwSW31tSWVdIqBLdAqbAmVryEDRGqby1dcHgz7kNBTVuSSlvDHqskSLpVuFxm8KGuQKrSEIzUZevly3y5ayjRSw5Aj8atduJRJmRofDoc8KfpZbcDSrrFUcbQeh8uWYgIl9sKWkYR8iBe1a80ayoKW8B9KfGsi7pVePg3QHhKfT8LW/lrCLDwxnGQpX9MgWwtXXsLhKLtzw1hLkYTf1+qUyHAtiiWkcAlzk8sextmaLTW3ZjgxLPV7DtLng25OvoRy1XLC8iQcGWf/rTe6h8Hnk3CP3VHTgnE5AV2nOzockWTM4VoE+Yt6hw90TmQiClvCfAkN+ecZw2U29vtQ+4had1P2XbPuKl2eJcmXUBluhvmipDKAPvw8DJxKeFqnO7rHlvCXIbWjMw1qSvhBpZoWdEeHDyyzZNOWUIh/56wnVFJmiISmgdoGEgY8iPykfKdDDc3sSELP83/HhBtinyX/JUuIviX/IQuspa+Ex9lfSs9HT1GwPVPlQk9K9EPmlWhJMqwfWaU7KtpjsozhuLAl/DdZx7/ctCUM20Lzyvo4cS2awmcS6stt60s4zq6obEM/Pj5OnpVrfKChmZ1J2Aw2k3BuyJJpB+pgrpqEZBmdOgViqjET6q4+BL6v0zW5pWrMmFarz8XxWinbRFkeR7XlWBdRL/+SJd/wEhxF3VH1gk6Svmaa8D18EEk5xoNidxL6MVHpXuN/kZcia4uPM71rexW4SUs4n3+wplAGC9W5hUoS3rPQSBb9tEj464kubk/fYJEwPzoach8VMJRnouuSokV9oXCBGLPEAgqLnlaIjhK9wxqKEuVRcJhZM7uTsBFs2BLqCaPtwUd9CfUaNTE2CcmIScEi4YjA5gmT+YeorTkO1yUxE5fzqLScOp8uU/YYSp8yTuZRyQvM6Kt5GRPx34NqAyMgIYW2hOI5UCcWZFshTaoZHb2XiZe0uEqRhB/jJ1reLcIiYfH9KxUMxk/xMO+4PVkri/9kYk64XkMNlnSmsvYogXTStWFcjoTBB0n+NjA6yAKkkDBXQnFPFtYt28806bNad1SIjzGrmRhhbQlloVDDvWqRkOSOPlmWqkcrd4NoXZIsHK5oGM9H3CuzKfocxFxd3LzUKujnSKie18JBhmYgYb6EH8+qBOFNuklLaJHKLqH5xrVImLuUSe7nIl7ksqT0Lw6e5TYt/6MmqocDPFrWeyLUsv4i+KUkfyrVNxJyJFST4M0YzncAQMJ8CckwZvkfuRJwIwm1Gt4FLaH8OLVYdW53tEDC4ESMvo+mYk76l23l/MlsOZ1QnKprmcb3JFikt1x2Cc2tOkNLCD8AIGGBhHL3ieQ+ie7RzSQ0xlpyWkL5Bm0caeuOfsw/NLJeaTzUWwsxV/K1TRKyZO+pEE9j2e+c398LoRS4GBqm1+0SFoZlJIeYNQMJCyRU+oPx6rgNJQz+q0uVK+FzoIUzLBLmV7FOR2Sy4r2YP93P5/N7GaMxLIRkheWSulBsCGmK2uR1R4vCMlHMybpB1JcFEhZJKObJXRrPfm8oIY+45gdmJHrmtW1M2D7mtF/kzmcStTM4UvZ0a5Mta+J28/mDxIOGywe5g9pJe0KCqaYlFnYJ1SJryzZFqfV9gKGZ3Uno+16/b5ss7EfT8p78P2biI/ycI/ryHPnTkZvOE0riFiStB7aphAapcltCGUphBelLZczExD3GIDghkx2j9aQ9nZIpiuGD+HcWXqEjUbklGplWD2nL3QsZ1u6oMvs4fGBvypQ/xNDMziQ863S+ffvpGyXr+//89k3+iN++/bPgiO/fvpk96/s/5Tl+Wi2OEnCq7lnP5glD/hOFA9txPfyNJdQHRwUSaju5VJAwGbaNj2mdqrj8NkmbURPd8jaPSTA2WjYJyTiz/XH8nI1eByRTPk6eOyB2KWGomS5Z3w8FTChxxJlmWnqOfUgY3j7DhySTeXMJxTFbzlAkYTCmw6kKEsYt4XPxPp40yhLMj415BQrmGIpNQnWKn8dzyMTk4W1WuGsJDW3VP3lU+ifvUv7kR3xjR/R/JtsL7UPCaH4rLVC9BQkDVuC6SEIe3a8uoXh+nuQsoAhDIu1ntXP5IeiiDw3L9hEWCUkVfl3fl6yvvDy4Lex3LyEziDaDEdQx4xG0Qc2a0r1IKOv+ZruFbkFCPgdQKCGbXqwhobSARFUYwyXvXA7EpXmL0AjbXIJFQrLHsVatlCbKHVox7j1IqHY4WVfU0CW1HKHYRo7Yi4TiQ6zb6b7Z25BQ/Jessy+WkI4j60go7+y44r2B4fJFu/U/Auvyw+FoqmTeECwSpjFmbfvjKHSbLVc5vAVN+5Cw0/kZBkr7fb0rmvDPwiO++fE50q6oZD8Skg6SWhalfO5oJ9lXJoYEPowSrsUv9e5W95KoJaH4iFcT6g4OOw//Y5ifC8Zyv2z9+OFyrRaGKiMhmWYxNHUfahWq9HIcCPuRUAZKf/4Mw5k2io/omM6xAwnj4eZ3Mm2sbKr+lG54O1Q2UAjEMhmnDomayemYhMFJMIpfGmb5ZnIpX/KGByrh83ycnotKaLAqg/wZcjZfbulCt8ntLB+O9Q3r4+kZ7fhhZ7keC3UHJy7h/yan/75MW9d7kfy1ne/LgT6xkV3UTuf7oW1WuCcJd8a2JfyHWCeL8h7YFu7ZFNokXbfXTo8JxEP6r1PTv65ZUzMQx+kb0jGSHLglTNgy87GY6l8tEGO6ilCD/hlyV5b2RG5MGCMrj7bDxb5GPuZCvEyUfVtGYfFu2+Fhlnj6NUcP2cqk7O8aydLHnEC8ZN88Kvt/OEDCz8N2ttEch6t6x8fTyWQynR6HaypO9KYpJdy3SS4Cnqwn07BQMK0UDDYGEnI+xjH2p3GQHEKe6PP8f9VPF9ybPik9jbZSTzwbv1r6sWYMn5uu6g11fEr2hbERyLTthHm8DDGH7PKon51dHrPx2bssB3xdIOFhEjyHUsxNm3yaeJ6P75/uSx8OqgAJAXAMJATAMZAQAMdAQgAcAwkBcAwkBMAxkBAAx0BCABwDCQFwDCQEwDGQEADHQEIAHAMJAXAMJATAMZAQAMdAQgAcAwkBcAwkBMAxkBAAx0BCABwDCQFwzCeXcLjt4r8A7J2dSejLuve7Z9s79QKwd3YmodffC/m7ZVffqReAvbM7CRtB5e2yAdg7kBAAx0BCABwDCQFwDCQEwDGQEADHQEIAHAMJAXAMJATAMZAQAMdAQgAcAwkBcAwkBMAxkBAAx0BCABwDCQFwDCQEwDGQEADHQEIAHAMJAXAMJATAMZAQAMdAQgAcAwkBcAwkBMAxkBAAx0BCABwDCQFwzAYSfgpuRc/xFQaggJoS9sTN3afgSgyKLgEAbqkpIQBgW9SXsPcp2NZ1AmBn1JcQALAVICEAjoGEADgGEgLgGEgIgGMgIQCOgYQAOAYSAuAYSAiAYyAhAI6BhAA4BhIC4BhICIBjICEAjoGEADgGEgLgGEgIgGMgIQCOgYQAOAYSAuAYSAiAYyAhAI6BhAA4BhIC4BhICIBjICEAjoGEADgGEgLgGEgIgGMgIQCOgYQAOAYSAuAYSAiAYyAhAI6BhAA4BhIC4BhICIBjICEAjoGEADgGEgLgGEgIgGMgIQCOgYQAOAYSAuAYSAiAYyAhAI6BhAA4BhIC4BhICIBjICEAjoGEADgGEgLgGEgIgGMgIQCO+f9CjpLy9vP4fQAAAABJRU5ErkJggg==";
+const REPORT_DEPT = "DEPARTMENT OF PUBLIC WORKS \nLAND SURVEYING \n\nKevin Kaley, L.S. City Surveyor\n25 West 4th Street, 1500 \nCity Hall Annex\nSaint Paul, MN 55102 \nTel: 651-266-6100 | Fax: 651-266-6222";
+
+function repPrefs() { const p = loadPrefs(); return p.rep || {}; }
+function repSavePrefs(r) { try { const p = loadPrefs(); p.rep = r; localStorage.setItem(LS_PREFS, JSON.stringify(p)); } catch (e) {} }
+function repDefaultJob() {
+  const f = GIS && GIS.files && GIS.files[0];
+  if (!f) return "";
+  const m = f.match(/\bP-?\d{3,5}\b/i);
+  return m ? m[0].toUpperCase().replace(/^P(\d)/, "P-$1") : f.replace(/\.xml$/i, "");
+}
+async function renderReportCard() {
+  const box = $("repList"); if (!box) return;
+  const r = repPrefs();
+  const set = (id, v) => { const el = $(id); if (el && !el.value) el.value = v || ""; };
+  set("repJob", r.job || repDefaultJob());
+  set("repTitle", r.title || "Manhole As-Built Report");
+  set("repBy", r.by || S.crew);
+  set("repLead", r.lead || S.crew);
+  set("repCrew", r.crew || S.crew);
+  set("repInst", r.inst);
+  set("repWx", r.wx);
+  const all = (await sesAll().catch(() => [])).filter(s => s.struct);
+  if (S.struct && !all.some(s => s.id === S.id)) all.push(S);
+  all.sort((a, b) => natCmp(a.struct, b.struct));
+  if (!all.length) { box.innerHTML = `<div class="derived">No structures yet — collect first, then build the report.</div>`; return; }
+  const today = todayStr();
+  box.innerHTML = all.map(s => {
+    const n = Object.keys(s.photos || {}).length, on = s.date === today || s.id === S.id;
+    return `<label class="rep-row"><input type="checkbox" data-id="${esc(s.id)}"${on ? " checked" : ""}>
+      <b class="mono">${esc(s.struct)}</b><span class="derived">${esc(fmtDate(s.date))} · ${n} photo${n === 1 ? "" : "s"} · ${(s.pipes || []).length} pipe${(s.pipes || []).length === 1 ? "" : "s"}${s.rim != null ? " · rim " + f2(s.rim) : ""}</span></label>`;
+  }).join("");
+}
+function natCmp(a, b) { return String(a || "").localeCompare(String(b || ""), undefined, { numeric: true, sensitivity: "base" }); }
+function fmtDate(d) { return d && d.length === 8 ? `${d.slice(4, 6)}/${d.slice(6)}/${d.slice(0, 4)}` : (d || ""); }
+
+/* ---------- tiny XLSX writer (JSZip) ---------- */
+function xEsc(s) {
+  return String(s == null ? "" : s).replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g, "")
+    .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+}
+function xCol(i) { let s = ""; i++; while (i > 0) { const m = (i - 1) % 26; s = String.fromCharCode(65 + m) + s; i = Math.floor((i - 1) / 26); } return s; }
+function hfText(s) { return String(s == null ? "" : s).replace(/&/g, "&&"); }   // literal & in header/footer
+
+const XS = {   // cellXfs indices (see reportStyles)
+  group: 1, bar: 2, head: 3, txt: 4, num: 5, delta: 6, side: 7, note: 8, cap: 9, dHead: 10, dTxt: 11, desTxt: 12, desNum: 13, barL: 14, foot: 15
+};
+function reportStyles() {
+  return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
+<numFmts count="1"><numFmt numFmtId="165" formatCode="+0.00;[Red]\\-0.00;0.00"/></numFmts>
+<fonts count="7">
+<font><sz val="11"/><color rgb="FF000000"/><name val="Aptos Narrow"/><family val="2"/></font>
+<font><sz val="14"/><color rgb="FF000000"/><name val="Red Hat Text"/></font>
+<font><b/><sz val="14"/><color rgb="FFFFFFFF"/><name val="Red Hat Text"/></font>
+<font><sz val="11"/><color rgb="FF000000"/><name val="Red Hat Text"/></font>
+<font><sz val="12"/><color rgb="FF333333"/><name val="Red Hat Text"/></font>
+<font><b/><sz val="11"/><color rgb="FF000000"/><name val="Aptos Narrow"/><family val="2"/></font>
+<font><b/><sz val="16"/><color rgb="FF000000"/><name val="Red Hat Text"/></font>
+</fonts>
+<fills count="5">
+<fill><patternFill patternType="none"/></fill>
+<fill><patternFill patternType="gray125"/></fill>
+<fill><patternFill patternType="solid"><fgColor rgb="FF47D45A"/><bgColor indexed="64"/></patternFill></fill>
+<fill><patternFill patternType="solid"><fgColor rgb="FF4E95D9"/><bgColor indexed="64"/></patternFill></fill>
+<fill><patternFill patternType="solid"><fgColor rgb="FFF2F2F2"/><bgColor indexed="64"/></patternFill></fill>
+</fills>
+<borders count="4">
+<border><left/><right/><top/><bottom/><diagonal/></border>
+<border><left style="thin"><color indexed="64"/></left><right style="thin"><color indexed="64"/></right><top style="thin"><color indexed="64"/></top><bottom style="thin"><color indexed="64"/></bottom><diagonal/></border>
+<border><left style="medium"><color indexed="64"/></left><right style="medium"><color indexed="64"/></right><top style="medium"><color indexed="64"/></top><bottom style="medium"><color indexed="64"/></bottom><diagonal/></border>
+<border><left/><right/><top/><bottom style="medium"><color indexed="64"/></bottom><diagonal/></border>
+</borders>
+<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>
+<cellXfs count="16">
+<xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>
+<xf numFmtId="0" fontId="3" fillId="0" borderId="3" xfId="0" applyFont="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>
+<xf numFmtId="0" fontId="2" fillId="3" borderId="2" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>
+<xf numFmtId="0" fontId="2" fillId="2" borderId="2" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center" wrapText="1"/></xf>
+<xf numFmtId="0" fontId="1" fillId="0" borderId="1" xfId="0" applyFont="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>
+<xf numFmtId="2" fontId="1" fillId="0" borderId="1" xfId="0" applyNumberFormat="1" applyFont="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>
+<xf numFmtId="165" fontId="1" fillId="4" borderId="1" xfId="0" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>
+<xf numFmtId="0" fontId="6" fillId="0" borderId="2" xfId="0" applyFont="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center" textRotation="90" wrapText="1"/></xf>
+<xf numFmtId="0" fontId="4" fillId="0" borderId="1" xfId="0" applyFont="1" applyBorder="1" applyAlignment="1"><alignment horizontal="left" vertical="top" wrapText="1"/></xf>
+<xf numFmtId="0" fontId="3" fillId="0" borderId="0" xfId="0" applyFont="1" applyAlignment="1"><alignment horizontal="left" vertical="bottom"/></xf>
+<xf numFmtId="0" fontId="5" fillId="4" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1"/>
+<xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>
+<xf numFmtId="0" fontId="1" fillId="4" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>
+<xf numFmtId="2" fontId="1" fillId="4" borderId="1" xfId="0" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>
+<xf numFmtId="0" fontId="2" fillId="3" borderId="2" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="left" vertical="center" indent="1"/></xf>
+<xf numFmtId="0" fontId="3" fillId="0" borderId="0" xfId="0" applyFont="1" applyAlignment="1"><alignment horizontal="left" vertical="top" wrapText="1"/></xf>
+</cellXfs>
+<cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>
+</styleSheet>`;
+}
+/* sheet model: rows Map(r → {ht, cells Map(c → {v, s})}), merges, images, breaks */
+function newSheetModel() { return { rows: new Map(), merges: [], images: [], breaks: [] }; }
+function xPut(sm, r, c, v, s, ht) {
+  if (!sm.rows.has(r)) sm.rows.set(r, { ht: null, cells: new Map() });
+  const row = sm.rows.get(r);
+  if (ht) row.ht = ht;
+  row.cells.set(c, { v, s });
+}
+function xMerge(sm, r1, c1, r2, c2, v, s, ht) {
+  for (let r = r1; r <= r2; r++) for (let c = c1; c <= c2; c++) xPut(sm, r, c, r === r1 && c === c1 ? v : null, s, r === r1 ? ht : null);
+  if (r1 !== r2 || c1 !== c2) sm.merges.push(`${xCol(c1)}${r1 + 1}:${xCol(c2)}${r2 + 1}`);
+}
+function sheetXML(sm, o) {
+  const rows = [...sm.rows.keys()].sort((a, b) => a - b).map(r => {
+    const row = sm.rows.get(r);
+    const cells = [...row.cells.keys()].sort((a, b) => a - b).map(c => {
+      const { v, s } = row.cells.get(c), ref = `${xCol(c)}${r + 1}`, st = s ? ` s="${s}"` : "";
+      if (v == null || v === "") return `<c r="${ref}"${st}/>`;
+      if (typeof v === "number" && Number.isFinite(v)) return `<c r="${ref}"${st}><v>${v}</v></c>`;
+      return `<c r="${ref}"${st} t="inlineStr"><is><t xml:space="preserve">${xEsc(v)}</t></is></c>`;
+    }).join("");
+    return `<row r="${r + 1}"${row.ht ? ` ht="${row.ht}" customHeight="1"` : ""}>${cells}</row>`;
+  }).join("");
+  const cols = o.cols.map((w, i) => `<col min="${i + 1}" max="${i + 1}" width="${w}" customWidth="1"/>`).join("");
+  return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">` +
+    `<sheetPr><pageSetUpPr fitToPage="1"/></sheetPr>` +
+    `<sheetViews><sheetView ${o.grid ? "" : 'showGridLines="0" '}${o.layout ? 'view="pageLayout" ' : ""}workbookViewId="0"${o.tab ? ' tabSelected="1"' : ""}${o.freeze ? "" : ""}>${o.freeze ? `<pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/>` : ""}</sheetView></sheetViews>` +
+    `<sheetFormatPr defaultRowHeight="14.4"/><cols>${cols}</cols><sheetData>${rows}</sheetData>` +
+    (sm.merges.length ? `<mergeCells count="${sm.merges.length}">${sm.merges.map(m => `<mergeCell ref="${m}"/>`).join("")}</mergeCells>` : "") +
+    (o.margins || `<pageMargins left="0.25" right="0.25" top="0.75" bottom="0.75" header="0.3" footer="0.3"/>`) +
+    `<pageSetup orientation="${o.landscape ? "landscape" : "portrait"}" fitToWidth="1" fitToHeight="0"/>` +
+    (o.hf || "") +
+    (sm.breaks.length ? `<rowBreaks count="${sm.breaks.length}" manualBreakCount="${sm.breaks.length}">${sm.breaks.map(b => `<brk id="${b}" max="16383" man="1"/>`).join("")}</rowBreaks>` : "") +
+    (o.drawingRid ? `<drawing r:id="${o.drawingRid}"/>` : "") +
+    (o.hfRid ? `<legacyDrawingHF r:id="${o.hfRid}"/>` : "") +
+    `</worksheet>`;
+}
+function headerFooterXML(r) {
+  // Excel keeps header/footer sections to 255 characters: trim the title / long fields if needed
+  const head = t => `&L&G&C&"Red Hat Text,Regular"&18&U\n\n${hfText(t)}&R${hfText(REPORT_DEPT)}`;
+  let title = r.title || "Manhole As-Built Report";
+  while (head(title).length > 255 && title.length > 8) title = title.slice(0, -1);
+  const lines = [`JOB:  ${r.job || ""}`];
+  if (r.inst) lines.push(`Instrument: ${r.inst}`);
+  if (r.wx) lines.push(`Weather: ${r.wx}`);
+  lines.push(`Date:  &D`, `Report by: ${r.by || ""}`, `Crew lead: ${r.lead || ""}`, `Crew:  ${r.crew || ""}`);
+  let fl = lines.map(x => x === "Date:  &D" ? "\u0000DATE" : x);
+  const build = () => `&L${fl.map(x => x === "\u0000DATE" ? "Date:  &D" : hfText(x)).join("\n")}&R&D\nPage  &P/&N`;
+  while (build().length > 255) {                // shorten the longest free-text line
+    let k = -1, L = 0; fl.forEach((x, i) => { if (x !== "\u0000DATE" && x.length > L) { L = x.length; k = i; } });
+    if (k < 0 || L < 12) break; fl[k] = fl[k].slice(0, -2) + "…";
+  }
+  return `<headerFooter><oddHeader>${xEsc(head(title))}</oddHeader><oddFooter>${xEsc(build())}</oddFooter></headerFooter>`;
+}
+function hfVML(n) {
+  return `<xml xmlns:v="urn:schemas-microsoft-com:vml" xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:x="urn:schemas-microsoft-com:office:excel">
+ <o:shapelayout v:ext="edit"><o:idmap v:ext="edit" data="${n}"/></o:shapelayout>
+ <v:shapetype id="_x0000_t75" coordsize="21600,21600" o:spt="75" o:preferrelative="t" path="m@4@5l@4@11@9@11@9@5xe" filled="f" stroked="f">
+  <v:stroke joinstyle="miter"/>
+  <v:formulas><v:f eqn="if lineDrawn pixelLineWidth 0"/><v:f eqn="sum @0 1 0"/><v:f eqn="sum 0 0 @1"/><v:f eqn="prod @2 1 2"/><v:f eqn="prod @3 21600 pixelWidth"/><v:f eqn="prod @3 21600 pixelHeight"/><v:f eqn="sum @0 0 1"/><v:f eqn="prod @6 1 2"/><v:f eqn="prod @7 21600 pixelWidth"/><v:f eqn="sum @8 21600 0"/><v:f eqn="prod @7 21600 pixelHeight"/><v:f eqn="sum @10 21600 0"/></v:formulas>
+  <v:path o:extrusionok="f" gradientshapeok="t" o:connecttype="rect"/>
+  <o:lock v:ext="edit" aspectratio="t"/>
+ </v:shapetype>
+ <v:shape id="LH" o:spid="_x0000_s${n * 1024 + 1}" type="#_x0000_t75" style="position:absolute;margin-left:0;margin-top:0;width:253.8pt;height:99.6pt;z-index:1">
+  <v:imagedata o:relid="rId1" o:title="stpaul-logo-horizontal"/>
+  <o:lock v:ext="edit" rotation="t"/>
+ </v:shape>
+</xml>`;
+}
+function drawingXML(images) {
+  const E = 9525;   // EMU per pixel
+  return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<xdr:wsDr xmlns:xdr="http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">` +
+    images.map((im, k) => `<xdr:oneCellAnchor><xdr:from><xdr:col>${im.col}</xdr:col><xdr:colOff>${Math.round((im.colOff || 0) * E)}</xdr:colOff><xdr:row>${im.row}</xdr:row><xdr:rowOff>${Math.round((im.rowOff || 0) * E)}</xdr:rowOff></xdr:from>` +
+      `<xdr:ext cx="${Math.round(im.w * E)}" cy="${Math.round(im.h * E)}"/><xdr:pic><xdr:nvPicPr><xdr:cNvPr id="${k + 2}" name="Picture ${k + 1}" descr="${xEsc(im.descr || "")}"/><xdr:cNvPicPr><a:picLocks noChangeAspect="1"/></xdr:cNvPicPr></xdr:nvPicPr>` +
+      `<xdr:blipFill><a:blip r:embed="rId${k + 1}"/><a:stretch><a:fillRect/></a:stretch></xdr:blipFill><xdr:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="${Math.round(im.w * E)}" cy="${Math.round(im.h * E)}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></xdr:spPr></xdr:pic><xdr:clientData/></xdr:oneCellAnchor>`).join("") +
+    `</xdr:wsDr>`;
+}
+const REL = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
+function relsXML(list) {
+  return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">${list.map(([id, type, target]) => `<Relationship Id="${id}" Type="${REL}/${type}" Target="${xEsc(target)}"/>`).join("")}</Relationships>`;
+}
+async function writeXlsx({ report, data, images, hf }) {
+  const z = new JSZip();
+  z.file("[Content_Types].xml", `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Default Extension="png" ContentType="image/png"/><Default Extension="jpeg" ContentType="image/jpeg"/><Default Extension="vml" ContentType="application/vnd.openxmlformats-officedocument.vmlDrawing"/>` +
+    `<Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/><Override PartName="/xl/worksheets/sheet2.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/><Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>` +
+    (images.length ? `<Override PartName="/xl/drawings/drawing1.xml" ContentType="application/vnd.openxmlformats-officedocument.drawing+xml"/>` : "") +
+    `<Override PartName="/docProps/core.xml" ContentType="application/vnd.openxmlformats-package.core-properties+xml"/></Types>`);
+  z.file("_rels/.rels", `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="${REL}/officeDocument" Target="xl/workbook.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/package/2006/relationships/metadata/core-properties" Target="docProps/core.xml"/></Relationships>`);
+  const now = new Date().toISOString().replace(/\.\d+Z$/, "Z");
+  z.file("docProps/core.xml", `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<cp:coreProperties xmlns:cp="http://schemas.openxmlformats.org/package/2006/metadata/core-properties" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:dcterms="http://purl.org/dc/terms/" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"><dc:title>${xEsc(hf.title)}</dc:title><dc:creator>MH Capture v${APP_VERSION}</dc:creator><dcterms:created xsi:type="dcterms:W3CDTF">${now}</dcterms:created></cp:coreProperties>`);
+  z.file("xl/workbook.xml", `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="${REL}"><bookViews><workbookView activeTab="0"/></bookViews><sheets><sheet name="Report" sheetId="1" r:id="rId1"/><sheet name="Data" sheetId="2" r:id="rId2"/></sheets></workbook>`);
+  z.file("xl/_rels/workbook.xml.rels", relsXML([["rId1", "worksheet", "worksheets/sheet1.xml"], ["rId2", "worksheet", "worksheets/sheet2.xml"], ["rId3", "styles", "styles.xml"]]));
+  z.file("xl/styles.xml", reportStyles());
+  const hfx = headerFooterXML(hf);
+  const s1rels = [["rId1", "vmlDrawing", "../drawings/vmlDrawing1.vml"]];
+  if (images.length) s1rels.push(["rId2", "drawing", "../drawings/drawing1.xml"]);
+  z.file("xl/worksheets/sheet1.xml", sheetXML(report, {
+    cols: REPORT_COLS, layout: true, tab: true, hf: hfx, hfRid: "rId1", drawingRid: images.length ? "rId2" : null,
+    margins: `<pageMargins left="0.25" right="0.25" top="1.5" bottom="1.25" header="0.3" footer="0.3"/>`
+  }));
+  z.file("xl/worksheets/_rels/sheet1.xml.rels", relsXML(s1rels));
+  z.file("xl/worksheets/sheet2.xml", sheetXML(data, { cols: data.cols, grid: true, freeze: true, landscape: true, hf: hfx, hfRid: "rId1",
+    margins: `<pageMargins left="0.25" right="0.25" top="1.5" bottom="1.25" header="0.3" footer="0.3"/>` }));
+  z.file("xl/worksheets/_rels/sheet2.xml.rels", relsXML([["rId1", "vmlDrawing", "../drawings/vmlDrawing2.vml"]]));
+  [1, 2].forEach(n => {                         // each sheet gets its own header-logo drawing
+    z.file(`xl/drawings/vmlDrawing${n}.vml`, hfVML(n));
+    z.file(`xl/drawings/_rels/vmlDrawing${n}.vml.rels`, relsXML([["rId1", "image", "../media/logo.png"]]));
+  });
+  z.file("xl/media/logo.png", REPORT_LOGO.split(",")[1], { base64: true });
+  if (images.length) {
+    z.file("xl/drawings/drawing1.xml", drawingXML(images));
+    z.file("xl/drawings/_rels/drawing1.xml.rels", relsXML(images.map((im, k) => [`rId${k + 1}`, "image", `../media/photo${k + 1}.jpeg`])));
+    images.forEach((im, k) => z.file(`xl/media/photo${k + 1}.jpeg`, im.bytes));
+  }
+  return z.generateAsync({ type: "blob", mimeType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", compression: "DEFLATE" });
+}
+
+/* ---------- layout ---------- */
+// A side | B..J as-built (9) | K gap | L..N design (3)
+const REPORT_COLS = [6.6, 10, 14, 10, 12, 9, 21, 13, 13, 13, 2.1, 17, 13, 18];
+const colPx = w => Math.floor(w * 7 + 5);
+function colLeftPx(c) { let x = 0; for (let i = 0; i < c; i++) x += colPx(REPORT_COLS[i]); return x; }
+function colAtPx(px) { let x = 0; for (let i = 0; i < REPORT_COLS.length; i++) { const w = colPx(REPORT_COLS[i]); if (x + w > px) return { col: i, off: px - x }; x += w; } return { col: REPORT_COLS.length - 1, off: 0 }; }
+async function shrinkJpeg(blob, maxSide) {
+  const bmp = await loadBitmap(blob);
+  const k = Math.min(1, maxSide / Math.max(bmp.width, bmp.height));
+  const cv = document.createElement("canvas");
+  cv.width = Math.round(bmp.width * k); cv.height = Math.round(bmp.height * k);
+  cv.getContext("2d").drawImage(bmp, 0, 0, cv.width, cv.height);
+  if (bmp.close) bmp.close();
+  const out = await new Promise(res => cv.toBlob(b => res(b), "image/jpeg", 0.82));
+  return { bytes: new Uint8Array(await out.arrayBuffer()), w: cv.width, h: cv.height };
+}
+
+/* one structure → rows starting at r0; returns next free row. Runs with S = that structure. */
+async function reportBlock(sm, r0, images) {
+  const st = linkedRecord(), pairs = st ? pairPipes() : [], dOK = datumOK();
+  const R = (r, c, v, s) => xPut(sm, r, c, v, s);
+  const n = v => v == null || !Number.isFinite(v) ? "" : Math.round(v * 100) / 100;
+  let r = r0;
+  // group labels (like "Hub Cut's" / "Grade Elev")
+  xMerge(sm, r, 1, r, 9, "AS-BUILT  (field measured)", XS.group, 24);
+  xMerge(sm, r, 11, r, 13, "DESIGN  (XML reference)", XS.group);
+  r++;
+  // blue bar
+  const bits = [`MH ${safeStruct()}`, fmtDate(S.date)];
+  if (S.crew) bits.push(`Crew ${S.crew}`);
+  bits.push(`Inverts entered as ${S.mode === "elev" ? "elevation" : "depth from rim"}`);
+  xMerge(sm, r, 1, r, 9, bits.join("   ·   "), XS.barL, 33.6);
+  xMerge(sm, r, 11, r, 13, st ? `Ref ${st.name}${S.rec && S.rec.how ? "  (" + S.rec.how + ")" : ""}` : "not linked", XS.bar);
+  const top = r;
+  r++;
+  // green column headers
+  ["Item", "Direction", "Size (in)", "Material", "Flow", "From / To", "Rim El (ft)", "Inv Depth (ft)", "Inv El (ft)"].forEach((h, k) => R(r, 1 + k, h, XS.head));
+  ["Size / Material", dOK ? "Elev (ft)" : "Depth (ft)", "Δ As-built − Design"].forEach((h, k) => R(r, 11 + k, h, XS.head));
+  sm.rows.get(r).ht = 37.2;
+  r++;
+  const dataRow = (cells, des) => {
+    cells.forEach((v, k) => R(r, 1 + k, v, typeof v === "number" && k >= 6 ? XS.num : XS.txt));   // rim/depth/elev to 0.00; size stays 8, 12, 15
+    R(r, 11, des[0], XS.desTxt);
+    R(r, 12, des[1], typeof des[1] === "number" ? XS.desNum : XS.desTxt);
+    R(r, 13, des[2], typeof des[2] === "number" ? XS.delta : XS.desTxt);
+    sm.rows.get(r).ht = 21.6; r++;
+  };
+  // Rim
+  const rimDiff = st && S.rim != null && st.rim != null ? (dOK ? n(S.rim - st.rim) : "CHECK DATUM") : "";
+  dataRow(["Rim", "", "", "", "", "", n(S.rim), "", ""], ["", st && st.rim != null ? n(st.rim) : "", rimDiff]);
+  // Pipes
+  S.pipes.forEach((p, i) => {
+    const c = st && checkPipe(i, pairs), d = st ? designRow(i, pairs) : null, conn = pipeConn(i, pairs);
+    const dir = p.dir != null ? `${card16(p.dir)}  ${Math.round(p.dir)}°` : "";
+    const size = p.size !== "" && p.size != null && Number.isFinite(Number(p.size)) ? Number(p.size) : (p.size || "");
+    let des0 = "", des1 = "", des2 = "";
+    if (c) des0 = `${c.r.dia != null ? c.r.dia + '"' : "?"} ${c.r.mat || c.r.matRaw || ""}`.trim() + (c.sizeOK === false || c.matOK === false ? "  ≠" : "");
+    if (d) {
+      des1 = dOK ? n(d.elev) : n(d.depth);
+      const df = diffRow(i, p, pairs);
+      des2 = df ? n(df.v) : (!dOK && d.elev != null && p.elev != null ? "CHECK DATUM" : "");
+    }
+    dataRow([`P${i + 1}`, dir, size, p.mat || "", p.flow || "", conn.txt || "", "", n(p.depth), n(p.elev)], [des0, des1, des2]);
+  });
+  // Sump
+  const b = S.bottom, db = st ? designRow("bottom") : null;
+  if (b.src != null || (db && db.elev != null)) {
+    const df = st ? diffRow("bottom", b) : null;
+    dataRow(["Sump", "", "", "", "", "", "", n(b.depth), n(b.elev)], ["", db ? (dOK ? n(db.elev) : n(db.depth)) : "", df ? n(df.v) : ""]);
+  }
+  // rotated structure number down column A (like the template's side labels)
+  xMerge(sm, top, 0, r - 1, 0, safeStruct(), XS.side);
+  // notes + photo estimates
+  const est = [];
+  S.pipes.forEach((p, i) => { const e = S.measure && estimatePipe(i); if (e) est.push(`P${i + 1} ${e.inches.toFixed(1)}" → ${e.nom}" (${e.conf}%)`); });
+  const noteTxt = [S.notes ? `Notes: ${S.notes}` : "", est.length ? `Photo size estimate: ${est.join("  ·  ")}` : ""].filter(Boolean).join("\n");
+  if (noteTxt) {
+    const lines = noteTxt.split("\n").reduce((k, l) => k + Math.max(1, Math.ceil(l.length / 110)), 0);
+    xMerge(sm, r, 1, r, 13, noteTxt, XS.note, Math.max(21.6, 19 * lines + 10)); r++;
+  }
+  const foot = "Elevation = Rim − Depth.  Directions are true north, from the structure toward the pipe.  Design (XML) is reference only — field values are the as-built record." + (dOK ? "" : "  Rim differs from design by > 20 ft: check datum (Δ shown on depths).");
+  xMerge(sm, r, 1, r, 13, foot, XS.foot, dOK ? 20 : 36); r++;
+  r++;
+  // photos: labeled Looking Down (+ Overview) side by side
+  const have = shots.filter(s => S.photos[s.key]).sort((a, b) => (b.main ? 1 : 0) - (a.main ? 1 : 0)).slice(0, 2);
+  const pics = [];
+  for (const sh of have) {
+    const blob = await idbGet(pk(sh.key)).catch(() => null); if (!blob) continue;
+    let lab = null; try { lab = await renderLabeled(sh, blob); } catch (e) { console.warn(e); }
+    pics.push({ sh, img: await shrinkJpeg(lab || blob, 1600) });
+  }
+  if (pics.length) {
+    const left0 = colLeftPx(1), right = colLeftPx(REPORT_COLS.length), avail = right - left0, gap = 16;
+    const boxW = pics.length === 2 ? (avail - gap) / 2 : avail * 0.8, boxH = 900;
+    xPut(sm, r, 1, pics.length === 2 ? `${pics[0].sh.label} (labeled)` : `${pics[0].sh.label} (labeled)`, XS.cap, 20);
+    if (pics.length === 2) { const at = colAtPx(left0 + boxW + gap); xPut(sm, r, at.col, `${pics[1].sh.label} (labeled)`, XS.cap); }
+    r++;
+    let maxH = 0;
+    pics.forEach((p, k) => {
+      const kk = Math.min(boxW / p.img.w, boxH / p.img.h), w = p.img.w * kk, h = p.img.h * kk;
+      const x = k === 0 ? left0 + (pics.length === 1 ? (avail - w) / 2 : 0) : left0 + boxW + gap;
+      const at = colAtPx(x);
+      images.push({ col: at.col, colOff: at.off, row: r, rowOff: 0, w, h, bytes: p.img.bytes, descr: `${safeStruct()} ${p.sh.label}` });
+      maxH = Math.max(maxH, h);
+    });
+    r += Math.ceil(maxH / 19.2) + 1;     // default row 14.4 pt = 19.2 px
+  }
+  return r;
+}
+
+async function buildReport() {
+  if (typeof JSZip === "undefined") { alert("ZIP library did not load (no signal?). Try again with a connection."); return; }
+  if (S.started) readSheet();
+  await saveSessionNow();
+  const ids = [...document.querySelectorAll("#repList input[type=checkbox]:checked")].map(x => x.dataset.id);
+  if (!ids.length) { alert("Tick at least one structure for the report."); return; }
+  const meta = {
+    job: $("repJob").value.trim(), title: $("repTitle").value.trim() || "Manhole As-Built Report",
+    by: $("repBy").value.trim(), lead: $("repLead").value.trim(), crew: $("repCrew").value.trim(),
+    inst: $("repInst").value.trim(), wx: $("repWx").value.trim()
+  };
+  repSavePrefs(meta);
+  const all = await sesAll().catch(() => []);
+  const list = ids.map(id => id === S.id ? JSON.parse(JSON.stringify(S)) : all.find(s => s.id === id)).filter(Boolean)
+    .sort((a, b) => natCmp(a.struct, b.struct));
+  toast(`Building report · ${list.length} structure${list.length === 1 ? "" : "s"}…`);
+  const report = newSheetModel(), data = newSheetModel(), images = [];
+  const keepS = S, keepShots = shots;
+  let r = 0, dr = 0;
+  try {
+    for (let k = 0; k < list.length; k++) {
+      S = list[k]; shots = buildShots();
+      if (k > 0) { report.breaks.push(r); }
+      r = await reportBlock(report, r, images);
+      const rows = buildRows();
+      rows.forEach((row, j) => {
+        if (j === 0 && dr > 0) return;           // header once
+        row.forEach((v, c) => {
+          const num = typeof v === "string" && /^-?\d+(\.\d+)?$/.test(v) && !/^0\d/.test(v) && ![0, 8, 17, 21, 22].includes(c) ? Number(v) : v;
+          xPut(data, dr, c, num, j === 0 && dr === 0 ? XS.dHead : XS.dTxt);
+        });
+        dr++;
+      });
+    }
+  } finally { S = keepS; shots = keepShots; }
+  data.cols = (buildRows()[0] || []).map((h, c) => Math.min(28, Math.max(9, String(h).length + 2)));
+  const blob = await writeXlsx({ report, data, images, hf: meta });
+  const name = `${(meta.job || "MH").replace(/[^A-Za-z0-9 _.\-]+/g, "-")}_MH_Report_${todayStr()}.xlsx`;
+  download(blob, name);
+  toast(`Report saved: ${name}`);
+  return blob;
 }
 
 /* ═══════════════ EXIF (no CDN needed) ═══════════════
