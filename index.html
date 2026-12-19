@@ -658,7 +658,7 @@ input[type=file] { display: none; }
       <div class="derived" style="margin-bottom:8px">Survey cut-sheet header (city logo · title · Public Works / Land Surveying block · job &amp; crew footer) on both: the Excel data report and the photo slide PDF.</div>
       <div class="grid2">
         <div class="field"><label for="repJob">Job</label><input id="repJob" autocomplete="off" placeholder="e.g. PELHUM P-1500"></div>
-        <div class="field"><label for="repTitle">Report title</label><input id="repTitle" autocomplete="off" placeholder="Manhole As-Built Report"></div>
+        <div class="field"><label for="repTitle">Report title</label><input id="repTitle" autocomplete="off" placeholder="As-Built Sewer Structure Report"></div>
         <div class="field"><label for="repBy">Report by</label><input id="repBy" autocomplete="off"></div>
         <div class="field"><label for="repLead">Crew lead</label><input id="repLead" autocomplete="off"></div>
         <div class="field full"><label for="repCrew">Crew</label><input id="repCrew" autocomplete="off" placeholder="initials, e.g. JPG, KMN, DT"></div>
@@ -678,7 +678,7 @@ input[type=file] { display: none; }
       <div class="field" style="margin-top:10px"><label for="repQual">Photo slides — photo quality (lines &amp; text stay sharp vector at any setting)</label>
         <select id="repQual"><option value="full">Full (largest file)</option><option value="medium" selected>Medium</option><option value="small">Small (email size)</option></select></div>
       <button class="big-btn blue" style="margin-top:6px" id="repSlides" onclick="buildSlides()">🖼 Photo slides (PDF)</button>
-      <div class="derived" style="margin-top:6px">Excel = data, with live formulas (Inv El = Rim − Depth, Δ = as-built − design). PDF = one landscape slide per photo: photo card + data card, same header. Lines and text are vector, baked in; only the photo is compressed.</div>
+      <div class="derived" style="margin-top:6px">Excel = data, with live formulas (Inv El = Rim − Depth, Δ = as-built − design). PDF = cover page (project, date, crew, structure index) + one big labeled photo per structure as a visual reference for reviewing the Excel. Lines and text are vector, baked in; only the photo is compressed.</div>
     </div>
 
     <div class="card" style="animation:none">
@@ -760,8 +760,8 @@ const DECLINATION = -5.35;
 /* ── VERSION BADGE ─────────────────────────────────────────────────────────
    Bump APP_VERSION on every push. Each version shows its own sci-fi emoji,
    so a glance at the top-right corner tells you the new build is live.     */
-const APP_VERSION = "2.9";
-const APP_BUILD   = "2026-12-19 15:20";
+const APP_VERSION = "3.0";
+const APP_BUILD   = "2026-12-19 15:55";
 const VERSION_EMOJI = ["🚀","🛸","👽","🤖","🪐","👾","🛰️","☄️","🌌","🔭","🧑‍🚀","🌠"];
 function versionEmoji() {
   const [maj, min] = APP_VERSION.split(".").map(Number);
@@ -1875,7 +1875,7 @@ async function renderReportCard() {
   const r = repPrefs();
   const set = (id, v) => { const el = $(id); if (el && !el.value) el.value = v || ""; };
   set("repJob", r.job || repDefaultJob());
-  set("repTitle", r.title || "Manhole As-Built Report");
+  set("repTitle", (r.title && r.title !== "Manhole As-Built Report" ? r.title : "") || "As-Built Sewer Structure Report");
   set("repBy", r.by || S.crew);
   set("repLead", r.lead || S.crew);
   set("repCrew", r.crew || S.crew);
@@ -2006,7 +2006,7 @@ function sheetXML(sm, o) {
 function headerFooterXML(r) {
   // Excel keeps header/footer sections to 255 characters: trim the title / long fields if needed
   const head = t => `&L&G&C&"Red Hat Text,Regular"&18&U\n\n${hfText(t)}&R${hfText(REPORT_DEPT)}`;
-  let title = r.title || "Manhole As-Built Report";
+  let title = r.title || "As-Built Sewer Structure Report";
   while (head(title).length > 255 && title.length > 8) title = title.slice(0, -1);
   const lines = [`JOB:  ${r.job || ""}`];
   if (r.inst) lines.push(`Instrument: ${r.inst}`);
@@ -2211,7 +2211,7 @@ async function repSelection() {
   const ids = [...document.querySelectorAll("#repList input[type=checkbox]:checked")].map(x => x.dataset.id);
   if (!ids.length) { alert("Tick at least one structure for the report."); return {}; }
   const meta = {
-    job: $("repJob").value.trim(), title: $("repTitle").value.trim() || "Manhole As-Built Report",
+    job: $("repJob").value.trim(), title: $("repTitle").value.trim() || "As-Built Sewer Structure Report",
     by: $("repBy").value.trim(), lead: $("repLead").value.trim(), crew: $("repCrew").value.trim(),
     inst: $("repInst").value.trim(), wx: $("repWx").value.trim()
   };
@@ -2483,7 +2483,7 @@ async function writeVectorPDF(doc, pages, title) {
   const gsd = [...doc.gs.values()].map((g, i) => `/${g.name} ${gsNums[i]} 0 R`).join(" ");
   write(res, `<< /XObject << ${xo} >> /ExtGState << ${gsd} >> >>`);
   for (let i = 0; i < pages.length; i++) {
-    const pg = pages[i], W = 792, H = 612, s = W / pg.w;
+    const pg = pages[i], W = pg.w > pg.h ? 792 : 612, H = pg.w > pg.h ? 612 : 792, s = W / pg.w;
     const body = `${pdfN(s)} 0 0 ${pdfN(-s)} 0 ${H} cm\n${pg.content}`;
     const st = await flateStream(body);
     write(pageNums[i][0], `<< /Type /Page /Parent ${pagesN} 0 R /MediaBox [0 0 ${W} ${H}] /Resources ${res} 0 R /Contents ${pageNums[i][1]} 0 R >>`);
@@ -2513,7 +2513,6 @@ async function writeVectorPDF(doc, pages, title) {
    a JPEG (quality picked on the Report card), so shrinking the photo never
    blurs the ellipses, projected lines or text.
    Offline (fonts can't load) → falls back to one flattened image per slide. */
-const SLIDE_W = 1650, SLIDE_H = 1275;          // layout units: 150 per inch on 11 × 8.5 in
 const SLIDE_QUALITY = { full: { side: 3000, q: 0.9 }, medium: { side: 1800, q: 0.8 }, small: { side: 1100, q: 0.7 } };
 let _repLogoImg = null;
 function repLogo() {
@@ -2524,72 +2523,61 @@ function slideFit(ctx, txt, maxW, size, weight) {
   let s = size;
   do { ctx.font = `${weight || 400} ${s}px "Red Hat Text", -apple-system, "Segoe UI", Roboto, sans-serif`; s--; } while (ctx.measureText(txt).width > maxW && s > 9);
 }
-/* draws one slide on a canvas or PdfCtx. card = { L (labeledLayout), draw(ctx) photo painter } */
-function drawSlide(c, meta, sh, card, logo, pageNo, pageCount) {
-  const M = 60, F = (sz, w) => `${w || 400} ${sz}px "Red Hat Text", -apple-system, "Segoe UI", Roboto, sans-serif`;
-  c.fillStyle = "#fff"; c.fillRect(0, 0, SLIDE_W, SLIDE_H);
-  if (logo) { const h = 118, w = h * logo.width / logo.height; c.drawImage(logo, M - 12, 26, w, h); }
-  c.fillStyle = "#000"; c.textAlign = "center"; c.textBaseline = "alphabetic";
-  const title = `${meta.title || "Manhole As-Built Report"} — Photo Log`;
-  slideFit(c, title, 700, 34, 400);
-  c.fillText(title, SLIDE_W / 2, 110);
-  const tw = c.measureText(title).width; c.fillRect(SLIDE_W / 2 - tw / 2, 117, tw, 2.5);
-  c.textAlign = "right"; c.font = F(15);
-  REPORT_DEPT.split("\n").forEach((l, k) => c.fillText(l.trim(), SLIDE_W - M, 40 + k * 19));
-  c.fillStyle = "#4E95D9"; c.fillRect(M, 196, SLIDE_W - 2 * M, 4);
-  // photo card (left): photo + vector overlays + label strip, scaled into the box
-  const top = 216, bot = SLIDE_H - 120, panelW = 470, gap = 28;
-  const boxW = SLIDE_W - 2 * M - panelW - gap, boxH = bot - top;
-  const L = card.L, cw = L.W, ch = L.H + L.stripH;
-  const k = Math.min(boxW / cw, boxH / ch), pw = cw * k, ph = ch * k;
-  const px = M + (boxW - pw) / 2, py = top + (boxH - ph) / 2;
+/* Slides = a cover page + one page per structure: the labeled photo with its
+   bottom banner, as big as the page allows (page turns portrait/landscape to
+   suit the photo). Everything else is in the Excel — the photo is there to
+   help review that data set.                                                */
+const SLIDE_LONG = 1650, SLIDE_SHORT = 1275;      // 150 per inch on 11 × 8.5 in
+function drawCover(c, meta, items, logo) {
+  const W = SLIDE_LONG, H = SLIDE_SHORT, M = 90, F = (sz, w) => `${w || 400} ${sz}px "Red Hat Text", -apple-system, "Segoe UI", Roboto, sans-serif`;
+  c.fillStyle = "#fff"; c.fillRect(0, 0, W, H);
+  c.fillStyle = "#071D49"; c.fillRect(0, 0, W, 30); c.fillStyle = "#F1B434"; c.fillRect(0, 30, W, 8);
+  if (logo) { const h = 150, w = h * logo.width / logo.height; c.drawImage(logo, M - 16, 80, w, h); }
+  c.fillStyle = "#000"; c.textAlign = "right"; c.textBaseline = "alphabetic"; c.font = F(19);
+  REPORT_DEPT.split("\n").forEach((l, k) => c.fillText(l.trim(), W - M, 104 + k * 24));
+  // title block
+  c.textAlign = "left"; c.fillStyle = "#071D49";
+  slideFit(c, meta.title, W - 2 * M, 72, 700); c.fillText(meta.title, M, 420);
+  c.fillStyle = "#F1B434"; c.fillRect(M, 448, 220, 8);
+  c.fillStyle = "#000";
+  if (meta.job) { slideFit(c, meta.job, W - 2 * M, 44, 600); c.fillText(meta.job, M, 530); }
+  const dates = [...new Set(items.map(it => it.s.date))].sort(), dTxt = dates.length > 1 ? `${fmtDate(dates[0])} – ${fmtDate(dates[dates.length - 1])}` : fmtDate(dates[0]);
+  const info = [
+    ["Field date", dTxt],
+    ["Structures", `${items.length}`],
+    ["Report by", meta.by], ["Crew lead", meta.lead], ["Crew", meta.crew],
+    ["Instrument", meta.inst], ["Weather", meta.wx]
+  ].filter(r => r[1]);
+  let y = 610;
+  info.forEach(([k, v]) => { c.font = F(26, 700); c.fillStyle = "#555"; c.fillText(k, M, y); c.font = F(26); c.fillStyle = "#000"; c.fillText(v, M + 220, y, 560); y += 44; });
+  // structure index (right column)
+  const x0 = 900, colW = 150, rowH = 34, rows = Math.max(1, Math.floor((H - 190 - 600) / rowH) + 1);
+  c.font = F(22, 700); c.fillStyle = "#555"; c.fillText("Structure  ·  page", x0, 572);
+  const per = rows * 4;
+  items.slice(0, per).forEach((it, k) => {
+    const col = Math.floor(k / rows), row = k % rows, x = x0 + col * colW, yy = 610 + row * rowH;
+    c.font = F(21, 700); c.fillStyle = "#000"; c.fillText(it.name, x, yy, 92);
+    c.font = F(21); c.fillStyle = "#777"; c.textAlign = "right"; c.fillText(String(it.page), x + colW - 22, yy); c.textAlign = "left";
+  });
+  if (items.length > per) { c.font = F(20); c.fillStyle = "#777"; c.fillText(`+ ${items.length - per} more — pages follow structure order`, x0, 610 + rows * rowH); }
+  // footer note
+  c.fillStyle = "#4E95D9"; c.fillRect(M, H - 120, W - 2 * M, 3);
+  c.fillStyle = "#333"; c.font = F(19);
+  c.fillText("Photos are a visual reference for reviewing the Excel data set. Design (XML) values are reference only; field measurements are the as-built record.", M, H - 82, W - 2 * M);
+  c.fillText(`Generated ${new Date().toLocaleDateString()} · MH Capture v${APP_VERSION}`, M, H - 52);
+}
+function drawPhotoPage(c, sh, card, n, N, W, H) {
+  c.fillStyle = "#fff"; c.fillRect(0, 0, W, H);
+  const M = 36, foot = 34, L = card.L, cw = L.W, ch = L.H + L.stripH;
+  const k = Math.min((W - 2 * M) / cw, (H - 2 * M - foot) / ch), pw = cw * k, ph = ch * k;
+  const px = (W - pw) / 2, py = M + (H - 2 * M - foot - ph) / 2;
   c.save(); c.translate(px, py); c.scale(k, k);
   c.beginPath(); c.rect(0, 0, cw, ch); c.clip();
   paintLabeled(c, sh, L, card.draw);
   c.restore();
-  c.strokeStyle = "#000"; c.lineWidth = 2; c.setLineDash([]); c.strokeRect(px, py, pw, ph);
-  // data card (right)
-  const x0 = SLIDE_W - M - panelW;
-  let y = top;
-  const bar = (txt, col) => { c.fillStyle = col; c.fillRect(x0, y, panelW, 46); c.fillStyle = "#fff"; c.textAlign = "left"; c.textBaseline = "alphabetic"; slideFit(c, txt, panelW - 24, 22, 700); c.fillText(txt, x0 + 12, y + 31); y += 46; };
-  const row = (a, b, shade) => {
-    if (shade) { c.fillStyle = "#F2F2F2"; c.fillRect(x0, y, panelW, 34); }
-    c.strokeStyle = "#999"; c.lineWidth = 1; c.strokeRect(x0, y, panelW, 34);
-    c.fillStyle = "#000"; c.textAlign = "left"; c.textBaseline = "alphabetic"; c.font = F(17, 600); c.fillText(a, x0 + 10, y + 23);
-    c.textAlign = "right"; slideFit(c, b, panelW - 150, 17, 400); c.fillText(b, x0 + panelW - 10, y + 23); y += 34;
-  };
-  bar(`MH ${safeStruct()}`, "#4E95D9");
-  row("Photo", sh.label, true);
-  row("Date", fmtDate(S.date));
-  const ph0 = S.photos[sh.key];
-  if (ph0 && ph0.time) row("Taken", new Date(ph0.time).toLocaleString([], { month: "2-digit", day: "2-digit", hour: "numeric", minute: "2-digit" }), true);
-  row("Rim El (ft)", S.rim != null ? f2(S.rim) : "—");
-  const st = linkedRecord(); row("Design ref", st ? st.name : "not linked", true);
-  y += 12;
-  bar("Pipes  (as-built)", "#47D45A");
-  const pairs = st ? pairPipes() : [];
-  S.pipes.forEach((p, i) => {
-    const conn = pipeConn(i, pairs);
-    const a = `P${i + 1}  ${p.dir != null ? card16(p.dir) + " " + Math.round(p.dir) + "°" : ""}`;
-    const b = [p.size ? p.size + '"' : "", p.mat || "", p.flow || "", conn.other ? (conn.out ? "→ " : "← ") + conn.other : "", p.depth != null ? f2(p.depth) + "'" : "", p.elev != null ? "El " + f2(p.elev) : ""].filter(Boolean).join("  ");
-    row(a, b || "—", i % 2 === 0);
-  });
-  if (S.bottom.src != null) row("Sump", `${f2(S.bottom.depth) || "-"}'${S.bottom.elev != null ? "  El " + f2(S.bottom.elev) : ""}`, S.pipes.length % 2 === 0);
-  if (S.notes) {
-    y += 12; c.fillStyle = "#333"; c.textAlign = "left"; c.textBaseline = "alphabetic"; c.font = F(16);
-    const words = ("Notes: " + S.notes).split(/\s+/); let line = "";
-    for (const w of words) { const t = line ? line + " " + w : w; if (c.measureText(t).width > panelW - 8) { if (y > bot - 24) break; c.fillText(line, x0 + 4, y + 18); y += 22; line = w; } else line = t; }
-    if (line && y <= bot - 24) c.fillText(line, x0 + 4, y + 18);
-  }
-  // footer
-  c.fillStyle = "#4E95D9"; c.fillRect(M, SLIDE_H - 104, SLIDE_W - 2 * M, 3);
-  c.fillStyle = "#000"; c.textAlign = "left"; c.textBaseline = "alphabetic"; c.font = F(15);
-  const fl = [`JOB:  ${meta.job || ""}`, [meta.inst ? `Instrument: ${meta.inst}` : "", meta.wx ? `Weather: ${meta.wx}` : ""].filter(Boolean).join("     "),
-    `Report by: ${meta.by || ""}     Crew lead: ${meta.lead || ""}     Crew: ${meta.crew || ""}`].filter(Boolean);
-  fl.forEach((l, k2) => c.fillText(l, M, SLIDE_H - 78 + k2 * 20));
-  c.textAlign = "right";
-  c.fillText(new Date().toLocaleDateString(), SLIDE_W - M, SLIDE_H - 78);
-  c.fillText(`Page ${pageNo}/${pageCount}`, SLIDE_W - M, SLIDE_H - 58);
+  c.fillStyle = "#777"; c.textAlign = "right"; c.textBaseline = "alphabetic";
+  c.font = `400 18px "Red Hat Text", -apple-system, sans-serif`;
+  c.fillText(`${n} / ${N}`, W - M, H - M + 4);
 }
 /* photo → JPEG at the chosen size/quality (orientation applied). Coordinates
    stay in the original photo pixels; the smaller JPEG is drawn into that box. */
@@ -2613,14 +2601,15 @@ function jpegPDF(pages, title) {
   let len = 0;
   const push = x => { const b = typeof x === "string" ? enc.encode(x) : x; parts.push(b); len += b.length; };
   const obj = (n, body) => { offs[n] = len; push(`${n} 0 obj\n`); body(); push(`\nendobj\n`); };
-  const N = pages.length, W = 792, H = 612;
+  const N = pages.length;
   push("%PDF-1.4\n%\xE2\xE3\xCF\xD3\n");
   obj(1, () => push(`<< /Type /Catalog /Pages 2 0 R >>`));
   obj(2, () => push(`<< /Type /Pages /Count ${N} /Kids [${pages.map((_, i) => `${3 + i * 3} 0 R`).join(" ")}] >>`));
-  pages.forEach((jpg, i) => {
+  pages.forEach((pg, i) => {
+    const jpg = pg.bytes, W = pg.w > pg.h ? 792 : 612, H = pg.w > pg.h ? 612 : 792;
     const p = 3 + i * 3, im = p + 1, ct = p + 2, cs = `q ${W} 0 0 ${H} 0 0 cm /Im0 Do Q`;
     obj(p, () => push(`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${W} ${H}] /Resources << /XObject << /Im0 ${im} 0 R >> >> /Contents ${ct} 0 R >>`));
-    obj(im, () => { push(`<< /Type /XObject /Subtype /Image /Width ${SLIDE_W} /Height ${SLIDE_H} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ${jpg.length} >>\nstream\n`); push(jpg); push(`\nendstream`); });
+    obj(im, () => { push(`<< /Type /XObject /Subtype /Image /Width ${pg.w} /Height ${pg.h} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ${jpg.length} >>\nstream\n`); push(jpg); push(`\nendstream`); });
     obj(ct, () => push(`<< /Length ${cs.length} >>\nstream\n${cs}\nendstream`));
   });
   const info = 3 + N * 3, t = String(title || "").replace(/[()\\]/g, "").replace(/[^\x20-\x7E]/g, "-");
@@ -2636,39 +2625,44 @@ async function buildSlides() {
   await saveSessionNow();
   const { list, meta } = await repSelection(); if (!list) return;
   const qual = SLIDE_QUALITY[($("repQual") || {}).value] || SLIDE_QUALITY.medium;
-  const keepS = S, keepShots = shots, jobs = [];
+  const keepS = S, keepShots = shots, items = [];
   try {
-    for (const s of list) { S = s; shots = buildShots(); shots.filter(x => S.photos[x.key]).sort((a, b) => (b.main ? 1 : 0) - (a.main ? 1 : 0)).forEach(sh => jobs.push({ s, key: sh.key })); }
-    if (!jobs.length) { alert("None of the selected structures have photos yet."); return; }
-    toast(`Building photo slides · ${jobs.length} page${jobs.length === 1 ? "" : "s"}…`);
+    // one photo per structure: Looking Down (else the first photo there is)
+    for (const s of list) {
+      S = s; shots = buildShots();
+      const have = shots.filter(x => S.photos[x.key]).sort((a, b) => (b.main ? 1 : 0) - (a.main ? 1 : 0));
+      if (have.length) items.push({ s, key: have[0].key, name: safeStruct(), page: items.length + 2 });
+    }
+    if (!items.length) { alert("None of the selected structures have photos yet."); return; }
+    const N = items.length + 1;
+    toast(`Building photo slides · cover + ${items.length} photo${items.length === 1 ? "" : "s"}…`);
     let fonts = null;
     try { fonts = await loadPdfFonts(); } catch (e) { console.warn("vector fonts:", e); toast("Offline — slides will be flat images (connect for vector lines & text)"); }
     const logoImg = await repLogo();
     const doc = fonts ? new PdfDoc(fonts) : null, vpages = [], rpages = [];
     const pdfLogo = doc && logoImg ? doc.addJpeg(await logoJpeg(logoImg), logoImg.width, logoImg.height) : null;
-    for (let k = 0; k < jobs.length; k++) {
-      S = jobs[k].s; shots = buildShots();
-      const sh = shots.find(x => x.key === jobs[k].key); if (!sh) continue;
+    const page = async (w, h, paint) => {
+      if (doc) { const ctx = new PdfCtx(doc, w, h); paint(ctx, pdfLogo); vpages.push({ content: ctx.content(), w, h }); }
+      else {
+        const cv = document.createElement("canvas"); cv.width = w; cv.height = h; paint(cv.getContext("2d"), logoImg);
+        const jb = await new Promise(res => cv.toBlob(b => res(b), "image/jpeg", 0.85));
+        rpages.push({ bytes: new Uint8Array(await jb.arrayBuffer()), w, h });
+      }
+    };
+    await page(SLIDE_LONG, SLIDE_SHORT, (c, lg) => drawCover(c, meta, items, lg));
+    for (let k = 0; k < items.length; k++) {
+      S = items[k].s; shots = buildShots();
+      const sh = shots.find(x => x.key === items[k].key); if (!sh) continue;
       const blob = await idbGet(pk(sh.key)).catch(() => null); if (!blob) continue;
       const ph = await slidePhoto(blob, qual), L = labeledLayout(sh, ph.W, ph.H);
-      const n = (doc ? vpages.length : rpages.length) + 1;
-      if (doc) {
-        const im = doc.addJpeg(ph.bytes, ph.w, ph.h);
-        const ctx = new PdfCtx(doc, SLIDE_W, SLIDE_H);
-        drawSlide(ctx, meta, sh, { L, draw: c => c.drawImage(im, 0, 0, ph.W, ph.H) }, pdfLogo, n, jobs.length);
-        vpages.push({ content: ctx.content(), w: SLIDE_W, h: SLIDE_H });
-      } else {
-        const cv = document.createElement("canvas"); cv.width = SLIDE_W; cv.height = SLIDE_H;
-        drawSlide(cv.getContext("2d"), meta, sh, { L, draw: c => c.drawImage(ph.canvas, 0, 0, ph.W, ph.H) }, logoImg, n, jobs.length);
-        const jb = await new Promise(res => cv.toBlob(b => res(b), "image/jpeg", 0.85));
-        rpages.push(new Uint8Array(await jb.arrayBuffer()));
-      }
-      if (jobs.length > 3) toast(`Slides: ${k + 1} / ${jobs.length} · ${safeStruct()}`);
+      const portrait = (L.H + L.stripH) > L.W, w = portrait ? SLIDE_SHORT : SLIDE_LONG, h = portrait ? SLIDE_LONG : SLIDE_SHORT;
+      const im = doc ? doc.addJpeg(ph.bytes, ph.w, ph.h) : null;
+      await page(w, h, c => drawPhotoPage(c, sh, { L, draw: cc => cc.drawImage(doc ? im : ph.canvas, 0, 0, ph.W, ph.H) }, k + 2, N, w, h));
+      if (items.length > 3) toast(`Slides: ${k + 1} / ${items.length} · ${safeStruct()}`);
     }
     S = keepS; shots = keepShots;
-    const ttl = `${meta.title} - Photo Log`;
-    const pdf = doc ? await writeVectorPDF(doc, vpages, ttl) : jpegPDF(rpages, ttl);
-    const name = `${(meta.job || "MH").replace(/[^A-Za-z0-9 _.\-]+/g, "-")}_MH_Photo_Slides_${todayStr()}.pdf`;
+    const pdf = doc ? await writeVectorPDF(doc, vpages, meta.title) : jpegPDF(rpages, meta.title);
+    const name = `${(meta.job || "MH").replace(/[^A-Za-z0-9 _.\-]+/g, "-")}_As-Built_Sewer_Structures_Photos_${todayStr()}.pdf`;
     download(pdf, name);
     toast(`Slides saved: ${name} · ${(pdf.size / 1048576).toFixed(1)} MB`);
     return pdf;
