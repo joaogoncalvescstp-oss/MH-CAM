@@ -675,8 +675,10 @@ input[type=file] { display: none; }
       <div id="repList" style="max-height:340px;overflow:auto"><div class="derived">Loading…</div></div>
       <button class="big-btn gold" style="margin-top:12px" id="repGo" onclick="buildReport()">📊 Excel data report (.xlsx)</button>
       <label class="rep-row" style="border:none"><input type="checkbox" id="repPhotos"> <span>Also put the photos in the Excel (bigger file)</span></label>
+      <div class="field" style="margin-top:10px"><label for="repQual">Photo slides — photo quality (lines &amp; text stay sharp vector at any setting)</label>
+        <select id="repQual"><option value="full">Full (largest file)</option><option value="medium" selected>Medium</option><option value="small">Small (email size)</option></select></div>
       <button class="big-btn blue" style="margin-top:6px" id="repSlides" onclick="buildSlides()">🖼 Photo slides (PDF)</button>
-      <div class="derived" style="margin-top:6px">Excel = data, with live formulas (Inv El = Rim − Depth, Δ = as-built − design). PDF = one landscape slide per photo with the same header and the structure's data beside it.</div>
+      <div class="derived" style="margin-top:6px">Excel = data, with live formulas (Inv El = Rim − Depth, Δ = as-built − design). PDF = one landscape slide per photo: photo card + data card, same header. Lines and text are vector, baked in; only the photo is compressed.</div>
     </div>
 
     <div class="card" style="animation:none">
@@ -758,8 +760,8 @@ const DECLINATION = -5.35;
 /* ── VERSION BADGE ─────────────────────────────────────────────────────────
    Bump APP_VERSION on every push. Each version shows its own sci-fi emoji,
    so a glance at the top-right corner tells you the new build is live.     */
-const APP_VERSION = "2.8";
-const APP_BUILD   = "2026-12-19 14:50";
+const APP_VERSION = "2.9";
+const APP_BUILD   = "2026-12-19 15:20";
 const VERSION_EMOJI = ["🚀","🛸","👽","🤖","🪐","👾","🛰️","☄️","🌌","🔭","🧑‍🚀","🌠"];
 function versionEmoji() {
   const [maj, min] = APP_VERSION.split(".").map(Number);
@@ -2255,12 +2257,264 @@ async function buildReport() {
   return blob;
 }
 
+/* ═══════════════ VECTOR PDF (photo slides) ═══════════════
+   A small Canvas-2D look-alike that writes PDF operators, so the same drawing
+   code (labels, ellipses, projected lines, FROM/TO, north, header, panel)
+   becomes vector paths baked into the page. Text is converted to glyph
+   outlines (Red Hat Text, DejaVu Sans for → ✓ ≠ Δ ➜) — no fonts needed to view
+   or print, and nothing to edit. Only the photo itself is a JPEG, so it can be
+   compressed without touching the lines or lettering.                       */
+const PDF_LIBS = {
+  opentype: "https://cdnjs.cloudflare.com/ajax/libs/opentype.js/1.3.4/opentype.min.js",
+  fonts: {
+    rh4: "https://cdn.jsdelivr.net/npm/@fontsource/red-hat-text@5.3.1/files/red-hat-text-latin-400-normal.woff",
+    rh7: "https://cdn.jsdelivr.net/npm/@fontsource/red-hat-text@5.3.1/files/red-hat-text-latin-700-normal.woff",
+    dv4: "https://cdn.jsdelivr.net/npm/dejavu-fonts-ttf@2.37.3/ttf/DejaVuSans.ttf",
+    dv7: "https://cdn.jsdelivr.net/npm/dejavu-fonts-ttf@2.37.3/ttf/DejaVuSans-Bold.ttf"
+  }
+};
+let _pdfFonts = null;
+function loadScript(src) {
+  return new Promise((res, rej) => { const el = document.createElement("script"); el.src = src; el.onload = res; el.onerror = () => rej(new Error("could not load " + src)); document.head.appendChild(el); });
+}
+async function loadPdfFonts() {
+  if (_pdfFonts) return _pdfFonts;
+  if (typeof opentype === "undefined") await loadScript(PDF_LIBS.opentype);
+  const f = {};
+  await Promise.all(Object.entries(PDF_LIBS.fonts).map(async ([k, url]) => {
+    const r = await fetch(url); if (!r.ok) throw new Error(`font ${k}: HTTP ${r.status}`);
+    f[k] = opentype.parse(await r.arrayBuffer());
+  }));
+  return (_pdfFonts = f);
+}
+const pdfN = v => { const r = Math.round(v * 1000) / 1000; return Object.is(r, -0) ? "0" : String(r); };
+function cssColor(c) {
+  c = String(c || "#000").trim().toLowerCase();
+  const named = { white: [255, 255, 255, 1], black: [0, 0, 0, 1], transparent: [0, 0, 0, 0], red: [255, 0, 0, 1] };
+  if (named[c]) return named[c];
+  let m = /^#([0-9a-f]{3,8})$/.exec(c);
+  if (m) {
+    let h = m[1]; if (h.length <= 4) h = h.split("").map(x => x + x).join("");
+    return [parseInt(h.slice(0, 2), 16), parseInt(h.slice(2, 4), 16), parseInt(h.slice(4, 6), 16), h.length === 8 ? parseInt(h.slice(6, 8), 16) / 255 : 1];
+  }
+  m = /^rgba?\(([^)]+)\)/.exec(c);
+  if (m) { const v = m[1].split(/[ ,\/]+/).filter(Boolean).map(Number); return [v[0], v[1], v[2], v.length > 3 ? v[3] : 1]; }
+  return [0, 0, 0, 1];
+}
+const mMul = (m, n) => [m[0] * n[0] + m[2] * n[1], m[1] * n[0] + m[3] * n[1], m[0] * n[2] + m[2] * n[3], m[1] * n[2] + m[3] * n[3], m[0] * n[4] + m[2] * n[5] + m[4], m[1] * n[4] + m[3] * n[5] + m[5]];
+const mApply = (m, x, y) => [m[0] * x + m[2] * y + m[4], m[1] * x + m[3] * y + m[5]];
+
+class PdfDoc {
+  constructor(fonts) { this.fonts = fonts; this.objs = []; this.images = []; this.forms = new Map(); this.gs = new Map(); this.pages = []; }
+  addJpeg(bytes, w, h) { const name = `Im${this.images.length}`; this.images.push({ name, bytes, w, h }); return { pdfName: name, width: w, height: h }; }
+  gsFor(fa, sa) {
+    const k = `${fa.toFixed(3)}/${sa.toFixed(3)}`;
+    if (!this.gs.has(k)) this.gs.set(k, { name: `GS${this.gs.size}`, fa, sa });
+    return this.gs.get(k).name;
+  }
+  glyphForm(fontKey, glyph) {
+    const k = `${fontKey}:${glyph.index}`;
+    if (this.forms.has(k)) return this.forms.get(k).name;
+    if (this.blank && this.blank.has(k)) return null;
+    const path = glyph.getPath(0, 0, this.fonts[fontKey].unitsPerEm);   // font units, y-down
+    if (!path.commands.length) { (this.blank = this.blank || new Set()).add(k); return null; }
+    let ops = "", cx = 0, cy = 0;
+    for (const c of path.commands) {
+      if (c.type === "M") { ops += `${pdfN(c.x)} ${pdfN(c.y)} m\n`; cx = c.x; cy = c.y; }
+      else if (c.type === "L") { ops += `${pdfN(c.x)} ${pdfN(c.y)} l\n`; cx = c.x; cy = c.y; }
+      else if (c.type === "C") { ops += `${pdfN(c.x1)} ${pdfN(c.y1)} ${pdfN(c.x2)} ${pdfN(c.y2)} ${pdfN(c.x)} ${pdfN(c.y)} c\n`; cx = c.x; cy = c.y; }
+      else if (c.type === "Q") {
+        const c1x = cx + 2 / 3 * (c.x1 - cx), c1y = cy + 2 / 3 * (c.y1 - cy), c2x = c.x + 2 / 3 * (c.x1 - c.x), c2y = c.y + 2 / 3 * (c.y1 - c.y);
+        ops += `${pdfN(c1x)} ${pdfN(c1y)} ${pdfN(c2x)} ${pdfN(c2y)} ${pdfN(c.x)} ${pdfN(c.y)} c\n`; cx = c.x; cy = c.y;
+      } else if (c.type === "Z") ops += "h\n";
+    }
+    const bb = path.getBoundingBox(), name = `G${this.forms.size}`;
+    this.forms.set(k, { name, ops: ops + "f\n", bbox: [bb.x1 - 2, bb.y1 - 2, bb.x2 + 2, bb.y2 + 2] });
+    return name;
+  }
+}
+class PdfCtx {
+  constructor(doc, devW, devH) {
+    this.doc = doc; this.devW = devW; this.devH = devH; this.ops = [];
+    this.m = [1, 0, 0, 1, 0, 0]; this.stack = []; this.path = ""; this.cur = null;
+    Object.assign(this, { fillStyle: "#000", strokeStyle: "#000", lineWidth: 1, lineCap: "butt", lineJoin: "miter", font: "10px sans-serif", textAlign: "start", textBaseline: "alphabetic", globalAlpha: 1, imageSmoothingQuality: "high" });
+    this.dash = [];
+  }
+  _st() { return { m: this.m.slice(), fillStyle: this.fillStyle, strokeStyle: this.strokeStyle, lineWidth: this.lineWidth, lineCap: this.lineCap, lineJoin: this.lineJoin, font: this.font, textAlign: this.textAlign, textBaseline: this.textBaseline, globalAlpha: this.globalAlpha, dash: this.dash.slice() }; }
+  save() { this.stack.push(this._st()); this.ops.push("q"); }
+  restore() { const s = this.stack.pop(); if (!s) return; Object.assign(this, s); this.ops.push("Q"); }
+  translate(x, y) { this.m = mMul(this.m, [1, 0, 0, 1, x, y]); }
+  rotate(a) { const c = Math.cos(a), s = Math.sin(a); this.m = mMul(this.m, [c, s, -s, c, 0, 0]); }
+  scale(x, y) { this.m = mMul(this.m, [x, 0, 0, y, 0, 0]); }
+  setTransform(a, b, c, d, e, f) { this.m = [a, b, c, d, e, f]; }
+  setLineDash(d) { this.dash = (d || []).slice(); }
+  getLineDash() { return this.dash.slice(); }
+  _k() { return Math.sqrt(Math.abs(this.m[0] * this.m[3] - this.m[1] * this.m[2])) || 1; }
+  _pt(x, y) { const p = mApply(this.m, x, y); return `${pdfN(p[0])} ${pdfN(p[1])}`; }
+  beginPath() { this.path = ""; this.cur = null; }
+  moveTo(x, y) { this.path += `${this._pt(x, y)} m\n`; this.cur = [x, y]; this.start = [x, y]; }
+  lineTo(x, y) { if (!this.cur) return this.moveTo(x, y); this.path += `${this._pt(x, y)} l\n`; this.cur = [x, y]; }
+  bezierCurveTo(a, b, c, d, x, y) { if (!this.cur) this.moveTo(a, b); this.path += `${this._pt(a, b)} ${this._pt(c, d)} ${this._pt(x, y)} c\n`; this.cur = [x, y]; }
+  quadraticCurveTo(qx, qy, x, y) { const [cx, cy] = this.cur || [qx, qy]; this.bezierCurveTo(cx + 2 / 3 * (qx - cx), cy + 2 / 3 * (qy - cy), x + 2 / 3 * (qx - x), y + 2 / 3 * (qy - y), x, y); }
+  closePath() { if (this.cur) { this.path += "h\n"; this.cur = this.start; } }
+  rect(x, y, w, h) { this.moveTo(x, y); this.lineTo(x + w, y); this.lineTo(x + w, y + h); this.lineTo(x, y + h); this.closePath(); }
+  ellipse(cx, cy, rx, ry, rot, a0, a1, ccw) {
+    let sweep = a1 - a0;
+    if (ccw) { if (sweep > 0) sweep -= Math.PI * 2; } else if (sweep < 0) sweep += Math.PI * 2;
+    sweep = Math.max(-Math.PI * 2, Math.min(Math.PI * 2, sweep));
+    const cr = Math.cos(rot), sr = Math.sin(rot);
+    const P = t => { const x = rx * Math.cos(t), y = ry * Math.sin(t); return [cx + x * cr - y * sr, cy + x * sr + y * cr]; };
+    const D = t => { const x = -rx * Math.sin(t), y = ry * Math.cos(t); return [x * cr - y * sr, x * sr + y * cr]; };
+    const n = Math.max(1, Math.ceil(Math.abs(sweep) / (Math.PI / 2))), dt = sweep / n, k = 4 / 3 * Math.tan(dt / 4);
+    const p0 = P(a0); if (this.cur) this.lineTo(p0[0], p0[1]); else this.moveTo(p0[0], p0[1]);
+    for (let i = 0; i < n; i++) {
+      const t0 = a0 + i * dt, t1 = t0 + dt, A = P(t0), B = P(t1), dA = D(t0), dB = D(t1);
+      this.bezierCurveTo(A[0] + k * dA[0], A[1] + k * dA[1], B[0] - k * dB[0], B[1] - k * dB[1], B[0], B[1]);
+    }
+  }
+  arc(x, y, r, a0, a1, ccw) { this.ellipse(x, y, r, r, 0, a0, a1, ccw); }
+  _fillOps(style) { const c = cssColor(style); return { col: `${pdfN(c[0] / 255)} ${pdfN(c[1] / 255)} ${pdfN(c[2] / 255)}`, a: c[3] * this.globalAlpha }; }
+  _paintState(fill, stroke) {
+    let s = "";
+    const f = fill ? this._fillOps(this.fillStyle) : null, t = stroke ? this._fillOps(this.strokeStyle) : null;
+    s += `/${this.doc.gsFor(f ? f.a : 1, t ? t.a : 1)} gs `;
+    if (f) s += `${f.col} rg `;
+    if (t) {
+      const k = this._k();
+      s += `${t.col} RG ${pdfN(this.lineWidth * k)} w ${{ butt: 0, round: 1, square: 2 }[this.lineCap] || 0} J ${{ miter: 0, round: 1, bevel: 2 }[this.lineJoin] || 0} j `;
+      s += `[${this.dash.map(d => pdfN(d * k)).join(" ")}] 0 d `;
+    }
+    return s;
+  }
+  stroke() { if (this.path) this.ops.push(this._paintState(false, true) + "\n" + this.path + "S"); }
+  fill() { if (this.path) this.ops.push(this._paintState(true, false) + "\n" + this.path + "f"); }
+  clip() { if (this.path) this.ops.push(this.path + "W n"); }
+  fillRect(x, y, w, h) { const keep = [this.path, this.cur]; this.beginPath(); this.rect(x, y, w, h); this.fill(); [this.path, this.cur] = keep; }
+  strokeRect(x, y, w, h) { const keep = [this.path, this.cur]; this.beginPath(); this.rect(x, y, w, h); this.stroke(); [this.path, this.cur] = keep; }
+  clearRect() {}
+  drawImage(img, x, y, w, h) {
+    if (!img || !img.pdfName) return;
+    if (w == null) { w = img.width; h = img.height; }
+    const m = mMul(this.m, [w, 0, 0, -h, x, y + h]);
+    this.ops.push(`q /${this.doc.gsFor(this.globalAlpha, this.globalAlpha)} gs ${m.map(pdfN).join(" ")} cm /${img.pdfName} Do Q`);
+  }
+  /* ---- text as glyph outlines ---- */
+  _font() {
+    const f = String(this.font), w = /\b(bold|[6-9]00)\b/i.test(f) ? 7 : 4, sz = parseFloat((/(\d+(?:\.\d+)?)px/.exec(f) || [0, 10])[1]);
+    return { size: sz, main: `rh${w}`, alt: `dv${w}` };
+  }
+  _glyphs(text) {
+    const F = this._font(), fonts = this.doc.fonts, out = [];
+    let x = 0;
+    for (const ch of String(text)) {
+      let key = F.main, g = fonts[key].charToGlyph(ch);
+      if (!g || g.index === 0) { key = F.alt; g = fonts[key].charToGlyph(ch); }
+      const k = F.size / fonts[key].unitsPerEm;
+      out.push({ key, g, x }); x += (g.advanceWidth || 0) * k;
+    }
+    return { list: out, width: x, F };
+  }
+  measureText(text) { const r = this._glyphs(text); return { width: r.width, actualBoundingBoxAscent: r.F.size * 0.75, actualBoundingBoxDescent: r.F.size * 0.25 }; }
+  _textMatrix(text, x, y, maxW) {
+    const r = this._glyphs(text), fm = this.doc.fonts[r.F.main];
+    const asc = fm.ascender / fm.unitsPerEm * r.F.size, desc = -fm.descender / fm.unitsPerEm * r.F.size;
+    let sx = 1; if (maxW != null && maxW > 0 && r.width > maxW) sx = maxW / r.width;
+    const w = r.width * sx, al = this.textAlign;
+    const dx = al === "center" ? -w / 2 : (al === "right" || al === "end") ? -w : 0;
+    const bl = this.textBaseline, dy = bl === "middle" ? (asc - desc) / 2 : bl === "top" || bl === "hanging" ? asc : bl === "bottom" || bl === "ideographic" ? -desc : 0;
+    return { r, base: mMul(this.m, [sx, 0, 0, 1, x + dx, y + dy]) };
+  }
+  fillText(text, x, y, maxW) {
+    if (text == null || text === "") return;
+    const { r, base } = this._textMatrix(text, x, y, maxW);
+    let s = "q " + this._paintState(true, false) + "\n";
+    for (const it of r.list) {
+      const name = this.doc.glyphForm(it.key, it.g); if (!name) continue;   // spaces
+      const k = r.F.size / this.doc.fonts[it.key].unitsPerEm;
+      const m = mMul(base, [k, 0, 0, k, it.x, 0]);
+      s += `q ${m.map(pdfN).join(" ")} cm /${name} Do Q\n`;
+    }
+    this.ops.push(s + "Q");
+  }
+  strokeText(text, x, y, maxW) {
+    if (text == null || text === "") return;
+    const { r, base } = this._textMatrix(text, x, y, maxW);
+    const keep = [this.path, this.cur, this.m]; this.beginPath();
+    for (const it of r.list) {
+      const p = it.g.getPath(it.x, 0, r.F.size); this.m = base;
+      for (const c of p.commands) {
+        if (c.type === "M") this.moveTo(c.x, c.y); else if (c.type === "L") this.lineTo(c.x, c.y);
+        else if (c.type === "C") this.bezierCurveTo(c.x1, c.y1, c.x2, c.y2, c.x, c.y);
+        else if (c.type === "Q") this.quadraticCurveTo(c.x1, c.y1, c.x, c.y); else if (c.type === "Z") this.closePath();
+      }
+    }
+    this.m = keep[2]; const lw = this.lineWidth; this.stroke(); this.lineWidth = lw; [this.path, this.cur] = keep;
+  }
+  content() { return this.ops.join("\n"); }
+}
+async function deflate(bytes) {
+  if (typeof CompressionStream === "undefined") return null;
+  const cs = new Blob([bytes]).stream().pipeThrough(new CompressionStream("deflate"));
+  return new Uint8Array(await new Response(cs).arrayBuffer());
+}
+/* write the document: pages = [{ content, w, h }] in device px, page = 11×8.5 in */
+async function writeVectorPDF(doc, pages, title) {
+  const enc = new TextEncoder(), parts = [], offs = [];
+  let len = 0, nObj = 0;
+  const push = x => { const b = typeof x === "string" ? enc.encode(x) : x; parts.push(b); len += b.length; };
+  const reserve = () => ++nObj;
+  const write = (n, dict, stream) => {
+    offs[n] = len; push(`${n} 0 obj\n${dict}`);
+    if (stream) { push(`\nstream\n`); push(stream); push(`\nendstream`); }
+    push(`\nendobj\n`);
+  };
+  const flateStream = async (str, extra) => {
+    const raw = enc.encode(str), z = await deflate(raw);
+    return z ? { dict: `<< ${extra || ""} /Filter /FlateDecode /Length ${z.length} >>`, data: z } : { dict: `<< ${extra || ""} /Length ${raw.length} >>`, data: raw };
+  };
+  push("%PDF-1.5\n%\xE2\xE3\xCF\xD3\n");
+  const cat = reserve(), pagesN = reserve(), res = reserve();
+  const pageNums = pages.map(() => [reserve(), reserve()]);
+  const imgNums = doc.images.map(() => reserve()), formNums = [...doc.forms.values()].map(() => reserve()), gsNums = [...doc.gs.values()].map(() => reserve());
+  const info = reserve();
+  write(cat, `<< /Type /Catalog /Pages ${pagesN} 0 R >>`);
+  write(pagesN, `<< /Type /Pages /Count ${pages.length} /Kids [${pageNums.map(p => `${p[0]} 0 R`).join(" ")}] >>`);
+  const xo = [...doc.images.map((im, i) => `/${im.name} ${imgNums[i]} 0 R`), ...[...doc.forms.values()].map((f, i) => `/${f.name} ${formNums[i]} 0 R`)].join(" ");
+  const gsd = [...doc.gs.values()].map((g, i) => `/${g.name} ${gsNums[i]} 0 R`).join(" ");
+  write(res, `<< /XObject << ${xo} >> /ExtGState << ${gsd} >> >>`);
+  for (let i = 0; i < pages.length; i++) {
+    const pg = pages[i], W = 792, H = 612, s = W / pg.w;
+    const body = `${pdfN(s)} 0 0 ${pdfN(-s)} 0 ${H} cm\n${pg.content}`;
+    const st = await flateStream(body);
+    write(pageNums[i][0], `<< /Type /Page /Parent ${pagesN} 0 R /MediaBox [0 0 ${W} ${H}] /Resources ${res} 0 R /Contents ${pageNums[i][1]} 0 R >>`);
+    write(pageNums[i][1], st.dict, st.data);
+  }
+  doc.images.forEach((im, i) => write(imgNums[i], `<< /Type /XObject /Subtype /Image /Width ${im.w} /Height ${im.h} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ${im.bytes.length} >>`, im.bytes));
+  const forms = [...doc.forms.values()];
+  for (let i = 0; i < forms.length; i++) {
+    const f = forms[i], st = await flateStream(f.ops, `/Type /XObject /Subtype /Form /BBox [${f.bbox.map(pdfN).join(" ")}]`);
+    write(formNums[i], st.dict, st.data);
+  }
+  [...doc.gs.values()].forEach((g, i) => write(gsNums[i], `<< /Type /ExtGState /ca ${pdfN(g.fa)} /CA ${pdfN(g.sa)} >>`));
+  const t = String(title || "").replace(/[()\\]/g, "").replace(/[^\x20-\x7E]/g, "-");
+  write(info, `<< /Title (${t}) /Producer (MH Capture v${APP_VERSION}) >>`);
+  const xref = len;
+  let x = `xref\n0 ${nObj + 1}\n0000000000 65535 f \n`;
+  for (let n = 1; n <= nObj; n++) x += String(offs[n]).padStart(10, "0") + " 00000 n \n";
+  push(x + `trailer\n<< /Size ${nObj + 1} /Root ${cat} 0 R /Info ${info} 0 R >>\nstartxref\n${xref}\n%%EOF\n`);
+  return new Blob(parts, { type: "application/pdf" });
+}
+
 /* ═══════════════ PHOTO SLIDES (PDF) ═══════════════
-   One landscape slide (11×8.5) per photo: same cut-sheet header (logo ·
-   underlined title · Public Works / Land Surveying block), labeled photo on
-   the left, structure data panel on the right, job/crew footer + page n/N.
-   Each slide is drawn on a canvas and wrapped in a small PDF (no library). */
-const SLIDE_W = 1650, SLIDE_H = 1275;          // 150 dpi on 11 × 8.5 in
+   One landscape slide (11×8.5) per photo: cut-sheet header (logo · underlined
+   title · Public Works / Land Surveying block), the labeled photo card on the
+   left, the structure's data card on the right, job/crew footer + page n/N.
+   Vector: every line and letter is baked in as PDF paths; only the photo is
+   a JPEG (quality picked on the Report card), so shrinking the photo never
+   blurs the ellipses, projected lines or text.
+   Offline (fonts can't load) → falls back to one flattened image per slide. */
+const SLIDE_W = 1650, SLIDE_H = 1275;          // layout units: 150 per inch on 11 × 8.5 in
+const SLIDE_QUALITY = { full: { side: 3000, q: 0.9 }, medium: { side: 1800, q: 0.8 }, small: { side: 1100, q: 0.7 } };
 let _repLogoImg = null;
 function repLogo() {
   if (_repLogoImg) return Promise.resolve(_repLogoImg);
@@ -2270,12 +2524,10 @@ function slideFit(ctx, txt, maxW, size, weight) {
   let s = size;
   do { ctx.font = `${weight || 400} ${s}px "Red Hat Text", -apple-system, "Segoe UI", Roboto, sans-serif`; s--; } while (ctx.measureText(txt).width > maxW && s > 9);
 }
-async function drawSlide(meta, sh, photoBlob, pageNo, pageCount) {
-  const cv = document.createElement("canvas"); cv.width = SLIDE_W; cv.height = SLIDE_H;
-  const c = cv.getContext("2d"), M = 60, F = (sz, w) => `${w || 400} ${sz}px "Red Hat Text", -apple-system, "Segoe UI", Roboto, sans-serif`;
+/* draws one slide on a canvas or PdfCtx. card = { L (labeledLayout), draw(ctx) photo painter } */
+function drawSlide(c, meta, sh, card, logo, pageNo, pageCount) {
+  const M = 60, F = (sz, w) => `${w || 400} ${sz}px "Red Hat Text", -apple-system, "Segoe UI", Roboto, sans-serif`;
   c.fillStyle = "#fff"; c.fillRect(0, 0, SLIDE_W, SLIDE_H);
-  // header: logo | underlined title | department block
-  const logo = await repLogo();
   if (logo) { const h = 118, w = h * logo.width / logo.height; c.drawImage(logo, M - 12, 26, w, h); }
   c.fillStyle = "#000"; c.textAlign = "center"; c.textBaseline = "alphabetic";
   const title = `${meta.title || "Manhole As-Built Report"} — Photo Log`;
@@ -2285,22 +2537,25 @@ async function drawSlide(meta, sh, photoBlob, pageNo, pageCount) {
   c.textAlign = "right"; c.font = F(15);
   REPORT_DEPT.split("\n").forEach((l, k) => c.fillText(l.trim(), SLIDE_W - M, 40 + k * 19));
   c.fillStyle = "#4E95D9"; c.fillRect(M, 196, SLIDE_W - 2 * M, 4);
-  // photo (left)
+  // photo card (left): photo + vector overlays + label strip, scaled into the box
   const top = 216, bot = SLIDE_H - 120, panelW = 470, gap = 28;
   const boxW = SLIDE_W - 2 * M - panelW - gap, boxH = bot - top;
-  const bmp = await loadBitmap(photoBlob);
-  const k = Math.min(boxW / bmp.width, boxH / bmp.height), pw = bmp.width * k, ph = bmp.height * k;
+  const L = card.L, cw = L.W, ch = L.H + L.stripH;
+  const k = Math.min(boxW / cw, boxH / ch), pw = cw * k, ph = ch * k;
   const px = M + (boxW - pw) / 2, py = top + (boxH - ph) / 2;
-  c.drawImage(bmp, px, py, pw, ph); if (bmp.close) bmp.close();
-  c.strokeStyle = "#000"; c.lineWidth = 2; c.strokeRect(px, py, pw, ph);
-  // data panel (right)
+  c.save(); c.translate(px, py); c.scale(k, k);
+  c.beginPath(); c.rect(0, 0, cw, ch); c.clip();
+  paintLabeled(c, sh, L, card.draw);
+  c.restore();
+  c.strokeStyle = "#000"; c.lineWidth = 2; c.setLineDash([]); c.strokeRect(px, py, pw, ph);
+  // data card (right)
   const x0 = SLIDE_W - M - panelW;
   let y = top;
-  const bar = (txt, col) => { c.fillStyle = col; c.fillRect(x0, y, panelW, 46); c.fillStyle = "#fff"; c.textAlign = "left"; slideFit(c, txt, panelW - 24, 22, 700); c.fillText(txt, x0 + 12, y + 31); y += 46; };
+  const bar = (txt, col) => { c.fillStyle = col; c.fillRect(x0, y, panelW, 46); c.fillStyle = "#fff"; c.textAlign = "left"; c.textBaseline = "alphabetic"; slideFit(c, txt, panelW - 24, 22, 700); c.fillText(txt, x0 + 12, y + 31); y += 46; };
   const row = (a, b, shade) => {
     if (shade) { c.fillStyle = "#F2F2F2"; c.fillRect(x0, y, panelW, 34); }
     c.strokeStyle = "#999"; c.lineWidth = 1; c.strokeRect(x0, y, panelW, 34);
-    c.fillStyle = "#000"; c.textAlign = "left"; c.font = F(17, 600); c.fillText(a, x0 + 10, y + 23);
+    c.fillStyle = "#000"; c.textAlign = "left"; c.textBaseline = "alphabetic"; c.font = F(17, 600); c.fillText(a, x0 + 10, y + 23);
     c.textAlign = "right"; slideFit(c, b, panelW - 150, 17, 400); c.fillText(b, x0 + panelW - 10, y + 23); y += 34;
   };
   bar(`MH ${safeStruct()}`, "#4E95D9");
@@ -2321,24 +2576,38 @@ async function drawSlide(meta, sh, photoBlob, pageNo, pageCount) {
   });
   if (S.bottom.src != null) row("Sump", `${f2(S.bottom.depth) || "-"}'${S.bottom.elev != null ? "  El " + f2(S.bottom.elev) : ""}`, S.pipes.length % 2 === 0);
   if (S.notes) {
-    y += 12; c.fillStyle = "#333"; c.textAlign = "left"; c.font = F(16);
+    y += 12; c.fillStyle = "#333"; c.textAlign = "left"; c.textBaseline = "alphabetic"; c.font = F(16);
     const words = ("Notes: " + S.notes).split(/\s+/); let line = "";
     for (const w of words) { const t = line ? line + " " + w : w; if (c.measureText(t).width > panelW - 8) { if (y > bot - 24) break; c.fillText(line, x0 + 4, y + 18); y += 22; line = w; } else line = t; }
     if (line && y <= bot - 24) c.fillText(line, x0 + 4, y + 18);
   }
   // footer
   c.fillStyle = "#4E95D9"; c.fillRect(M, SLIDE_H - 104, SLIDE_W - 2 * M, 3);
-  c.fillStyle = "#000"; c.textAlign = "left"; c.font = F(15);
+  c.fillStyle = "#000"; c.textAlign = "left"; c.textBaseline = "alphabetic"; c.font = F(15);
   const fl = [`JOB:  ${meta.job || ""}`, [meta.inst ? `Instrument: ${meta.inst}` : "", meta.wx ? `Weather: ${meta.wx}` : ""].filter(Boolean).join("     "),
     `Report by: ${meta.by || ""}     Crew lead: ${meta.lead || ""}     Crew: ${meta.crew || ""}`].filter(Boolean);
-  fl.forEach((l, k) => c.fillText(l, M, SLIDE_H - 78 + k * 20));
+  fl.forEach((l, k2) => c.fillText(l, M, SLIDE_H - 78 + k2 * 20));
   c.textAlign = "right";
   c.fillText(new Date().toLocaleDateString(), SLIDE_W - M, SLIDE_H - 78);
   c.fillText(`Page ${pageNo}/${pageCount}`, SLIDE_W - M, SLIDE_H - 58);
-  const jb = await new Promise(res => cv.toBlob(b => res(b), "image/jpeg", 0.85));
-  return new Uint8Array(await jb.arrayBuffer());
 }
-/* minimal PDF: one full-page JPEG per page (DCTDecode), 792 × 612 pt */
+/* photo → JPEG at the chosen size/quality (orientation applied). Coordinates
+   stay in the original photo pixels; the smaller JPEG is drawn into that box. */
+async function slidePhoto(blob, qual) {
+  const bmp = await loadBitmap(blob);
+  const W = bmp.width, H = bmp.height, k = Math.min(1, qual.side / Math.max(W, H));
+  const cv = document.createElement("canvas"); cv.width = Math.round(W * k); cv.height = Math.round(H * k);
+  cv.getContext("2d").drawImage(bmp, 0, 0, cv.width, cv.height);
+  if (bmp.close) bmp.close();
+  const jb = await new Promise(res => cv.toBlob(b => res(b), "image/jpeg", qual.q));
+  return { W, H, bytes: new Uint8Array(await jb.arrayBuffer()), w: cv.width, h: cv.height, canvas: cv };
+}
+function logoJpeg(img) {      // logo on white → JPEG (PDF images here are JPEG only)
+  const cv = document.createElement("canvas"); cv.width = img.width; cv.height = img.height;
+  const c = cv.getContext("2d"); c.fillStyle = "#fff"; c.fillRect(0, 0, cv.width, cv.height); c.drawImage(img, 0, 0);
+  return new Promise(res => cv.toBlob(async b => res(new Uint8Array(await b.arrayBuffer())), "image/jpeg", 0.95));
+}
+/* minimal raster PDF (fallback when offline): one full-page JPEG per page */
 function jpegPDF(pages, title) {
   const enc = new TextEncoder(), parts = [], offs = [];
   let len = 0;
@@ -2346,18 +2615,15 @@ function jpegPDF(pages, title) {
   const obj = (n, body) => { offs[n] = len; push(`${n} 0 obj\n`); body(); push(`\nendobj\n`); };
   const N = pages.length, W = 792, H = 612;
   push("%PDF-1.4\n%\xE2\xE3\xCF\xD3\n");
-  const kids = pages.map((_, i) => `${3 + i * 3} 0 R`).join(" ");
   obj(1, () => push(`<< /Type /Catalog /Pages 2 0 R >>`));
-  obj(2, () => push(`<< /Type /Pages /Count ${N} /Kids [${kids}] >>`));
+  obj(2, () => push(`<< /Type /Pages /Count ${N} /Kids [${pages.map((_, i) => `${3 + i * 3} 0 R`).join(" ")}] >>`));
   pages.forEach((jpg, i) => {
-    const p = 3 + i * 3, im = p + 1, ct = p + 2;
-    const cs = `q ${W} 0 0 ${H} 0 0 cm /Im0 Do Q`;
+    const p = 3 + i * 3, im = p + 1, ct = p + 2, cs = `q ${W} 0 0 ${H} 0 0 cm /Im0 Do Q`;
     obj(p, () => push(`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${W} ${H}] /Resources << /XObject << /Im0 ${im} 0 R >> >> /Contents ${ct} 0 R >>`));
     obj(im, () => { push(`<< /Type /XObject /Subtype /Image /Width ${SLIDE_W} /Height ${SLIDE_H} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ${jpg.length} >>\nstream\n`); push(jpg); push(`\nendstream`); });
     obj(ct, () => push(`<< /Length ${cs.length} >>\nstream\n${cs}\nendstream`));
   });
-  const info = 3 + N * 3;
-  const t = String(title || "").replace(/[()\\]/g, "").replace(/[^\x20-\x7E]/g, "");
+  const info = 3 + N * 3, t = String(title || "").replace(/[()\\]/g, "").replace(/[^\x20-\x7E]/g, "-");
   obj(info, () => push(`<< /Title (${t}) /Producer (MH Capture v${APP_VERSION}) >>`));
   const xref = len;
   let x = `xref\n0 ${info + 1}\n0000000000 65535 f \n`;
@@ -2369,25 +2635,42 @@ async function buildSlides() {
   if (S.started) readSheet();
   await saveSessionNow();
   const { list, meta } = await repSelection(); if (!list) return;
+  const qual = SLIDE_QUALITY[($("repQual") || {}).value] || SLIDE_QUALITY.medium;
   const keepS = S, keepShots = shots, jobs = [];
-  try {   // count pages first so every slide can say "Page n/N"
-    for (const s of list) { S = s; shots = buildShots(); shots.filter(x => S.photos[x.key]).sort((a, b) => (b.main ? 1 : 0) - (a.main ? 1 : 0)).forEach(sh => jobs.push({ s, sh })); }
+  try {
+    for (const s of list) { S = s; shots = buildShots(); shots.filter(x => S.photos[x.key]).sort((a, b) => (b.main ? 1 : 0) - (a.main ? 1 : 0)).forEach(sh => jobs.push({ s, key: sh.key })); }
     if (!jobs.length) { alert("None of the selected structures have photos yet."); return; }
     toast(`Building photo slides · ${jobs.length} page${jobs.length === 1 ? "" : "s"}…`);
-    const pages = [];
+    let fonts = null;
+    try { fonts = await loadPdfFonts(); } catch (e) { console.warn("vector fonts:", e); toast("Offline — slides will be flat images (connect for vector lines & text)"); }
+    const logoImg = await repLogo();
+    const doc = fonts ? new PdfDoc(fonts) : null, vpages = [], rpages = [];
+    const pdfLogo = doc && logoImg ? doc.addJpeg(await logoJpeg(logoImg), logoImg.width, logoImg.height) : null;
     for (let k = 0; k < jobs.length; k++) {
       S = jobs[k].s; shots = buildShots();
-      const sh = shots.find(x => x.key === jobs[k].sh.key) || jobs[k].sh;
+      const sh = shots.find(x => x.key === jobs[k].key); if (!sh) continue;
       const blob = await idbGet(pk(sh.key)).catch(() => null); if (!blob) continue;
-      let lab = null; try { lab = await renderLabeled(sh, blob); } catch (e) { console.warn(e); }
-      pages.push(await drawSlide(meta, sh, lab || blob, pages.length + 1, jobs.length));
+      const ph = await slidePhoto(blob, qual), L = labeledLayout(sh, ph.W, ph.H);
+      const n = (doc ? vpages.length : rpages.length) + 1;
+      if (doc) {
+        const im = doc.addJpeg(ph.bytes, ph.w, ph.h);
+        const ctx = new PdfCtx(doc, SLIDE_W, SLIDE_H);
+        drawSlide(ctx, meta, sh, { L, draw: c => c.drawImage(im, 0, 0, ph.W, ph.H) }, pdfLogo, n, jobs.length);
+        vpages.push({ content: ctx.content(), w: SLIDE_W, h: SLIDE_H });
+      } else {
+        const cv = document.createElement("canvas"); cv.width = SLIDE_W; cv.height = SLIDE_H;
+        drawSlide(cv.getContext("2d"), meta, sh, { L, draw: c => c.drawImage(ph.canvas, 0, 0, ph.W, ph.H) }, logoImg, n, jobs.length);
+        const jb = await new Promise(res => cv.toBlob(b => res(b), "image/jpeg", 0.85));
+        rpages.push(new Uint8Array(await jb.arrayBuffer()));
+      }
       if (jobs.length > 3) toast(`Slides: ${k + 1} / ${jobs.length} · ${safeStruct()}`);
     }
     S = keepS; shots = keepShots;
-    const pdf = jpegPDF(pages, `${meta.title} - Photo Log`);
+    const ttl = `${meta.title} - Photo Log`;
+    const pdf = doc ? await writeVectorPDF(doc, vpages, ttl) : jpegPDF(rpages, ttl);
     const name = `${(meta.job || "MH").replace(/[^A-Za-z0-9 _.\-]+/g, "-")}_MH_Photo_Slides_${todayStr()}.pdf`;
     download(pdf, name);
-    toast(`Slides saved: ${name}`);
+    toast(`Slides saved: ${name} · ${(pdf.size / 1048576).toFixed(1)} MB`);
     return pdf;
   } finally { S = keepS; shots = keepShots; }
 }
@@ -4214,21 +4497,21 @@ function pipeSummary(p, i) {
   if (c) bits.push(`design ${c.r.dia != null ? c.r.dia + '"' : "?"} ${c.r.mat || ""}${c.sizeOK === false || c.matOK === false ? " ≠" : c.sizeOK || c.matOK ? " ✓" : ""}`);
   return bits.join("  ");
 }
-async function renderLabeled(sh, blob) {
-  const bmp = await loadBitmap(blob);
-  const W = bmp.width, H = bmp.height, u = Math.max(W, H) / 1000;
+/* label layout + painting work on any 2D context: a canvas (JPEG copies)
+   or the PDF vector context (photo slides — lines and text stay vector).   */
+function labeledLayout(sh, W, H) {
+  const u = Math.max(W, H) / 1000;
   const fs = Math.round(17 * u), lh = Math.round(fs * 1.45), pad = Math.round(14 * u);
   const lines = [];
   lines.push({ t: `${safeStruct()}  ·  ${sh.label}  ·  ${S.date.slice(0, 4)}-${S.date.slice(4, 6)}-${S.date.slice(6)}${S.rim != null ? `  ·  Rim ${f2(S.rim)}` : ""}`, bold: true, color: "#F1B434" });
   S.pipes.forEach((p, i) => lines.push({ t: pipeSummary(p, i), color: sh.main && S.measure && S.measure.pipes[i] && S.measure.pipes[i].b ? PIPE_COLORS[i % PIPE_COLORS.length] : "#ffffff" }));
   if (S.bottom.src != null) lines.push({ t: `Bottom  ${f2(S.bottom.depth) || "-"}'${S.bottom.elev != null ? " / El " + f2(S.bottom.elev) : ""}`, color: "#ffffff" });
   lines.push({ t: `City of Saint Paul Public Works · MH Capture v${APP_VERSION}${S.crew ? " · " + S.crew : ""}`, color: "rgba(255,255,255,0.6)", small: true });
-  const stripH = pad * 2 + lh * lines.length;
-  const cv = document.createElement("canvas");
-  cv.width = W; cv.height = H + stripH;
-  const ctx = cv.getContext("2d");
-  ctx.drawImage(bmp, 0, 0);
-  if (bmp.close) bmp.close();
+  return { W, H, u, fs, lh, pad, lines, stripH: pad * 2 + lh * lines.length };
+}
+function paintLabeled(ctx, sh, L, drawPhoto) {
+  const { W, H, u, fs, lh, pad, lines, stripH } = L;
+  drawPhoto(ctx);
   if (sh.main && S.measure) {
     ctx.save(); ctx.beginPath(); ctx.rect(0, 0, W, H); ctx.clip();   // off-photo parts are cut at the edge
     const id = p => p;
@@ -4255,6 +4538,15 @@ async function renderLabeled(sh, blob) {
     ctx.fillStyle = ln.color;
     ctx.fillText(ln.t, pad, H + pad + lh * k + lh / 2, W - pad * 2);
   });
+}
+async function renderLabeled(sh, blob) {
+  const bmp = await loadBitmap(blob);
+  const L = labeledLayout(sh, bmp.width, bmp.height);
+  const cv = document.createElement("canvas");
+  cv.width = L.W; cv.height = L.H + L.stripH;
+  const ctx = cv.getContext("2d");
+  paintLabeled(ctx, sh, L, c => c.drawImage(bmp, 0, 0));
+  if (bmp.close) bmp.close();
   return await new Promise(res => cv.toBlob(b => res(b), "image/jpeg", 0.9));
 }
 function labeledName(sh) { return fileName(sh).replace(/\.jpg$/i, "_LABEL.jpg"); }
