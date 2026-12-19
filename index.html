@@ -705,17 +705,19 @@ function invWarn(obj) {
 
 /* ═══════════════ SHOTS & NAMES ═══════════════ */
 function buildShots() {
+  // Two photos per structure. All pipe data is entered on the Looking Down screen.
   const s = [
-    { key: "overview", label: "Overview",      code: "Overview", tip: "Structure and surroundings, lid in view" },
-    { key: "lid",      label: "Lid / Casting", code: "Lid",      tip: "Lid stamp and casting, straight down" },
-    { key: "down",     label: "Looking Down",  code: "LookDown", tip: "Phone level over the opening, whole bottom in frame", bottom: true }
+    { key: "down",     label: "Looking Down", code: "LookDown", tip: "Phone level over the opening, whole bottom in frame", main: true },
+    { key: "overview", label: "Overview",     code: "Overview", tip: "Optional — structure, lid and surroundings" }
   ];
-  S.pipes.forEach((p, i) => {
-    s.push({ key: `p${i+1}`,  label: `Pipe ${i+1}`,          pipe: i, tip: `Point the top of the phone along Pipe ${i+1}` });
-    s.push({ key: `p${i+1}c`, label: `Pipe ${i+1} Close-up`, pipe: i, close: true, tip: `Fill the frame with the Pipe ${i+1} opening` });
+  // Photos saved by older versions (pipe shots, lid, extras) still show and export
+  const OLD = { lid: ["Lid / Casting", "Lid"], extra1: ["Extra 1", "Extra_1"], extra2: ["Extra 2", "Extra_2"] };
+  Object.keys(S.photos || {}).forEach(k => {
+    if (s.some(x => x.key === k)) return;
+    const m = /^p(\d+)(c?)$/.exec(k);
+    if (m) s.push({ key: k, label: `Pipe ${m[1]}${m[2] ? " Close-up" : ""}`, code: `P${m[1]}${m[2] ? "_Cls" : ""}`, tip: "From an older version" });
+    else s.push({ key: k, label: (OLD[k] || [k])[0], code: (OLD[k] || [k, k])[1], tip: "From an older version" });
   });
-  s.push({ key: "extra1", label: "Extra 1", code: "Extra_1", tip: "Anything else worth recording" });
-  s.push({ key: "extra2", label: "Extra 2", code: "Extra_2", tip: "Anything else worth recording" });
   return s;
 }
 function safeStruct() {
@@ -848,103 +850,126 @@ function matOptions(cur) {
 }
 function invLabel() { return S.mode === "depth" ? "Invert — depth from rim (ft)" : "Invert — true elevation (ft)"; }
 
-function renderShotCard(sh, anim) {
-  const box = $("shotCard");
-  if (sh.pipe != null) {
-    const i = sh.pipe, p = S.pipes[i];
-    box.innerHTML = `
-      <div class="card"${anim ? "" : ' style="animation:none"'}>
+function pipeCardHTML(i) {
+  const p = S.pipes[i];
+  return `
+      <div class="card" id="pcard${i}" style="animation:none;margin-top:12px">
         <div class="card-title">Pipe ${i + 1}</div>
         <div class="grid2">
           <div class="field full">
-            <label for="pDir">Direction from structure (° true)</label>
+            <label for="pDir${i}">Direction from structure (° true)</label>
             <div class="inline">
-              <input id="pDir" class="mono" inputmode="numeric" autocomplete="off" placeholder="0–359" value="${p.dir != null ? Math.round(p.dir) : ""}">
+              <input id="pDir${i}" class="mono" inputmode="numeric" autocomplete="off" placeholder="0–359" value="${p.dir != null ? Math.round(p.dir) : ""}">
               <button class="mini-btn" onclick="useCompass(${i})">🧭 Use compass</button>
             </div>
-            <div class="derived" id="pDirTxt">${p.dir != null ? `${card16(p.dir)} · ${Math.round(p.dir)}°` : ""}</div>
+            <div class="derived" id="pDirTxt${i}">${p.dir != null ? `${card16(p.dir)} · ${Math.round(p.dir)}°` : "Point the top of the phone along the pipe, then tap Use compass"}</div>
           </div>
           <div class="field">
-            <label for="pSize">Size (in)</label>
-            <select id="pSize">${sizeOptions(p.size)}</select>
+            <label for="pSize${i}">Size (in)</label>
+            <select id="pSize${i}">${sizeOptions(p.size)}</select>
           </div>
           <div class="field">
-            <label for="pMat">Material</label>
-            <select id="pMat">${matOptions(p.mat)}</select>
+            <label for="pMat${i}">Material</label>
+            <select id="pMat${i}">${matOptions(p.mat)}</select>
           </div>
           <div class="field">
-            <label for="pFlow">Flow</label>
-            <select id="pFlow">
+            <label for="pFlow${i}">Flow</label>
+            <select id="pFlow${i}">
               <option value="">—</option>
               <option value="IN"${p.flow === "IN" ? " selected" : ""}>In</option>
               <option value="OUT"${p.flow === "OUT" ? " selected" : ""}>Out</option>
             </select>
           </div>
           <div class="field">
-            <label for="pInv">${invLabel()}</label>
-            <input id="pInv" class="mono" inputmode="decimal" autocomplete="off" placeholder="${S.mode === "depth" ? "e.g. 7.66" : "e.g. 804.68"}" value="${invInputValue(p)}">
+            <label for="pInv${i}">${invLabel()}</label>
+            <input id="pInv${i}" class="mono" inputmode="decimal" autocomplete="off" placeholder="${S.mode === "depth" ? "e.g. 7.66" : "e.g. 804.68"}" value="${invInputValue(p)}">
           </div>
           <div class="field full">
-            <div class="derived" id="pInvTxt">${invDerivedText(p)}</div>
-            <div class="warnmsg" id="pInvWarn">${invWarn(p)}</div>
+            <div class="derived" id="pInvTxt${i}">${invDerivedText(p)}</div>
+            <div class="warnmsg" id="pInvWarn${i}">${invWarn(p)}</div>
           </div>
           <div class="field full">
-            <label for="pNote">Pipe notes</label>
-            <input id="pNote" autocomplete="off" placeholder="Condition, drop, lined…" value="${esc(p.note)}">
+            <label for="pNote${i}">Pipe notes</label>
+            <input id="pNote${i}" autocomplete="off" placeholder="Condition, drop, lined…" value="${esc(p.note)}">
           </div>
         </div>
       </div>`;
-    $("pDir").addEventListener("input", e => {
-      const v = num(e.target.value);
-      p.dir = (v == null || Number.isNaN(v)) ? null : (((v % 360) + 360) % 360);
-      $("pDirTxt").textContent = p.dir != null ? `${card16(p.dir)} · ${Math.round(p.dir)}°` : "";
-      afterEdit();
-    });
-    $("pSize").addEventListener("change", e => {
-      let v = e.target.value;
-      if (v === "__other") {
-        const o = prompt("Pipe size in inches (e.g. 14 or 19x30 for elliptical)", p.size || "");
-        v = o == null ? p.size : o.trim().replace(/["\s]/g, "").replace(/[^0-9xX.]/g, "").toUpperCase();
-        e.target.innerHTML = sizeOptions(v);
-      }
-      p.size = v; afterEdit();
-    });
-    $("pMat").addEventListener("change", e => { p.mat = e.target.value; afterEdit(); });
-    $("pFlow").addEventListener("change", e => { p.flow = e.target.value; afterEdit(); });
-    $("pInv").addEventListener("input", e => {
-      const v = num(e.target.value);
-      if (Number.isNaN(v)) { $("pInvWarn").textContent = "Numbers only, decimal feet (e.g. 7.66)"; return; }
-      setInvert(p, v);
-      $("pInvTxt").innerHTML = invDerivedText(p);
-      $("pInvWarn").textContent = invWarn(p);
-      save();
-    });
-    $("pNote").addEventListener("input", e => { p.note = e.target.value; save(); });
-  } else if (sh.bottom) {
-    const b = S.bottom;
-    box.innerHTML = `
+}
+function wirePipeCard(i) {
+  const p = S.pipes[i];
+  $(`pDir${i}`).addEventListener("input", e => {
+    const v = num(e.target.value);
+    p.dir = (v == null || Number.isNaN(v)) ? null : (((v % 360) + 360) % 360);
+    $(`pDirTxt${i}`).textContent = p.dir != null ? `${card16(p.dir)} · ${Math.round(p.dir)}°` : "";
+    save();
+  });
+  $(`pSize${i}`).addEventListener("change", e => {
+    let v = e.target.value;
+    if (v === "__other") {
+      const o = prompt("Pipe size in inches (e.g. 14 or 19x30 for elliptical)", p.size || "");
+      v = o == null ? p.size : o.trim().replace(/["\s]/g, "").replace(/[^0-9xX.]/g, "").toUpperCase();
+      e.target.innerHTML = sizeOptions(v);
+    }
+    p.size = v; save();
+  });
+  $(`pMat${i}`).addEventListener("change", e => { p.mat = e.target.value; save(); });
+  $(`pFlow${i}`).addEventListener("change", e => { p.flow = e.target.value; save(); });
+  $(`pInv${i}`).addEventListener("input", e => {
+    const v = num(e.target.value);
+    if (Number.isNaN(v)) { $(`pInvWarn${i}`).textContent = "Numbers only, decimal feet (e.g. 7.66)"; return; }
+    setInvert(p, v);
+    $(`pInvTxt${i}`).innerHTML = invDerivedText(p);
+    $(`pInvWarn${i}`).textContent = invWarn(p);
+    save();
+  });
+  $(`pNote${i}`).addEventListener("input", e => { p.note = e.target.value; save(); });
+}
+
+function renderShotCard(sh, anim) {
+  const box = $("shotCard");
+  if (!sh.main) { box.innerHTML = ""; return; }
+  const b = S.bottom;
+  box.innerHTML = `<div style="width:100%;max-width:480px">
       <div class="card"${anim ? "" : ' style="animation:none"'}>
         <div class="card-title">Structure bottom</div>
-        <div class="grid2">
-          <div class="field full">
-            <label for="bInv">${S.mode === "depth" ? "Bottom / sump — depth from rim (ft)" : "Bottom / sump — true elevation (ft)"}</label>
-            <input id="bInv" class="mono" inputmode="decimal" autocomplete="off" placeholder="optional" value="${invInputValue(b)}">
-            <div class="derived" id="bInvTxt">${invDerivedText(b)}</div>
-            <div class="warnmsg" id="bInvWarn">${invWarn(b)}</div>
-          </div>
+        <div class="field">
+          <label for="bInv">${S.mode === "depth" ? "Bottom / sump — depth from rim (ft)" : "Bottom / sump — true elevation (ft)"}</label>
+          <input id="bInv" class="mono" inputmode="decimal" autocomplete="off" placeholder="optional" value="${invInputValue(b)}">
+          <div class="derived" id="bInvTxt">${invDerivedText(b)}</div>
+          <div class="warnmsg" id="bInvWarn">${invWarn(b)}</div>
         </div>
-      </div>`;
-    $("bInv").addEventListener("input", e => {
-      const v = num(e.target.value);
-      if (Number.isNaN(v)) { $("bInvWarn").textContent = "Numbers only, decimal feet"; return; }
-      setInvert(b, v);
-      $("bInvTxt").innerHTML = invDerivedText(b);
-      $("bInvWarn").textContent = invWarn(b);
-      save();
-    });
+      </div>
+      ${S.pipes.map((_, i) => pipeCardHTML(i)).join("")}
+      <div class="btn-row" style="margin-top:12px">
+        <button class="big-btn blue" onclick="mainPipeCount(1)">＋ Add pipe</button>
+        ${S.pipes.length ? `<button class="big-btn red" onclick="mainPipeCount(-1)">− Remove Pipe ${S.pipes.length}</button>` : ""}
+      </div>
+    </div>`;
+  $("bInv").addEventListener("input", e => {
+    const v = num(e.target.value);
+    if (Number.isNaN(v)) { $("bInvWarn").textContent = "Numbers only, decimal feet"; return; }
+    setInvert(b, v);
+    $("bInvTxt").innerHTML = invDerivedText(b);
+    $("bInvWarn").textContent = invWarn(b);
+    save();
+  });
+  S.pipes.forEach((_, i) => wirePipeCard(i));
+}
+async function mainPipeCount(d) {
+  const keepY = $("main").scrollTop;
+  if (d < 0) {
+    const n = S.pipes.length, p = S.pipes[n - 1];
+    if ((p.size || p.mat || p.src || p.dir != null || p.note) && !confirm(`Remove Pipe ${n} and its data?`)) return;
+    S.pipes.pop();
   } else {
-    box.innerHTML = "";
+    if (S.pipes.length >= 12) return;
+    S.pipes.push(newPipe());
   }
+  save();
+  renderShotCard(shots[S.index], false);
+  updateHeader();
+  $("main").scrollTop = keepY;
+  if (d > 0) { const c = $(`pcard${S.pipes.length - 1}`); if (c) c.scrollIntoView({ behavior: "smooth", block: "start" }); }
 }
 
 /* filename + captions change when pipe data changes */
@@ -968,8 +993,9 @@ function goToShot(key) {
 function useCompass(i) {
   if (heading == null) { toast("Compass not available — type the direction"); return; }
   S.pipes[i].dir = Math.round(heading) % 360;
-  renderShotCard(shots[S.index], false);
-  afterEdit();
+  $(`pDir${i}`).value = S.pipes[i].dir;
+  $(`pDirTxt${i}`).textContent = `${card16(S.pipes[i].dir)} · ${S.pipes[i].dir}°`;
+  save();
   toast(`Pipe ${i + 1}: ${card16(S.pipes[i].dir)} · ${S.pipes[i].dir}°`);
 }
 
@@ -1022,6 +1048,12 @@ $("fileInput").addEventListener("change", async e => {
   const btn = $("camBtn");
   btn.classList.remove("bounce"); void btn.offsetWidth; btn.classList.add("bounce");
   if (navigator.vibrate) navigator.vibrate(30);
+  if (shots[S.index].main) {
+    // stay here so the pipe data can be filled in under the photo
+    save(); updateUI(false);
+    toast(S.photos.overview ? "Looking Down saved" : "Looking Down saved · Overview is optional (Next)");
+    return;
+  }
   advanceToNextEmpty();
   save();
   updateUI(true);
@@ -1050,8 +1082,9 @@ $("uploadInput").addEventListener("change", async e => {
     try { await storePhoto(files[n], shots[targets[n]], false); done++; }
     catch (err) { alert(`Could not save ${files[n].name}: ${err.message}`); break; }
   }
-  S.index = targets[Math.max(0, done - 1)];
-  advanceToNextEmpty();
+  const mainIdx = targets.slice(0, done).find(i => shots[i].main);
+  if (mainIdx != null) S.index = mainIdx;
+  else { S.index = targets[Math.max(0, done - 1)]; advanceToNextEmpty(); }
   save();
   updateUI(true);
   const left = files.length - done;
@@ -1215,7 +1248,10 @@ function renderTable() {
     ${rows}${brow}</table>
     <div class="derived" style="margin-top:8px">${S.rim == null ? "No rim elevation — only the values you typed are shown." : `Rim ${f2(S.rim)} ft · tap a row to edit it`}</div>`;
 }
-function jumpToPipe(i) { jumpTo(`p${i + 1}`); }
+function jumpToPipe(i) {
+  jumpTo("down");
+  setTimeout(() => { const c = $(`pcard${i}`); if (c) c.scrollIntoView({ behavior: "smooth", block: "start" }); }, 350);
+}
 function jumpTo(key) {
   if (!S.started) return;
   readSheet();
@@ -1333,7 +1369,7 @@ function buildCSV() {
   const rows = [head];
   const base = { struct: safeStruct(), rim: f2(S.rim), crew: S.crew, date: S.date };
   S.pipes.forEach((p, i) => {
-    const files = shots.filter(s => s.pipe === i && S.photos[s.key]).map(fileName).join(" | ");
+    const files = shots.filter(s => (s.main || s.key === `p${i + 1}` || s.key === `p${i + 1}c`) && S.photos[s.key]).map(fileName).join(" | ");
     rows.push([base.struct, `Pipe ${i + 1}`, p.dir != null ? Math.round(p.dir) : "", p.dir != null ? card16(p.dir) : "",
       p.size, p.mat, p.flow, f2(p.depth), f2(p.elev), p.src === "depth" ? "Depth" : p.src === "elev" ? "Elevation" : "",
       base.rim, files, p.note, base.crew, base.date]);
@@ -1381,16 +1417,20 @@ function downloadCSV() {
 }
 function exifDescription(sh) {
   const parts = [`${safeStruct()}`, sh.label];
-  if (sh.pipe != null) {
-    const p = S.pipes[sh.pipe];
-    if (p.dir != null) parts.push(`${card16(p.dir)} ${Math.round(p.dir)} deg`);
-    if (p.size) parts.push(`${p.size}in`);
-    if (p.mat) parts.push(p.mat);
-    if (p.flow) parts.push(p.flow);
-    if (p.depth != null) parts.push(`Inv ${f2(p.depth)} ft below rim`);
-    if (p.elev != null) parts.push(`Inv El ${f2(p.elev)}`);
-  }
   if (S.rim != null) parts.push(`Rim ${f2(S.rim)}`);
+  if (sh.main) {
+    // the Looking Down photo carries every pipe: "P1 NE 12in RCP OUT Inv 7.66/804.68"
+    S.pipes.forEach((p, i) => {
+      const bits = [`P${i + 1}`];
+      if (p.dir != null) bits.push(`${card16(p.dir)} ${Math.round(p.dir)}deg`);
+      if (p.size) bits.push(`${p.size}in`);
+      if (p.mat) bits.push(p.mat);
+      if (p.flow) bits.push(p.flow);
+      if (p.depth != null || p.elev != null) bits.push(`Inv ${p.depth != null ? f2(p.depth) + "ft" : "-"}/${p.elev != null ? "El " + f2(p.elev) : "-"}`);
+      parts.push(bits.join(" "));
+    });
+    if (S.bottom.src != null) parts.push(`Bottom ${f2(S.bottom.depth) || "-"}ft/El ${f2(S.bottom.elev) || "-"}`);
+  }
   if (S.crew) parts.push(`Crew: ${S.crew}`);
   return parts.join(" | ");
 }
