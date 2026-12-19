@@ -437,6 +437,58 @@ input[type=file] { display: none; }
 .btn-reshoot { background: rgba(255,59,48,0.90); color: white; }
 .gallery-empty { font-size: 15px; color: rgba(255,255,255,0.45); text-align: center; padding: 40px 20px; }
 
+/* ═══════════════════════════════
+   MEASURE (pipe size pre-analysis)
+═══════════════════════════════ */
+.measure-overlay {
+    display: none; position: fixed; inset: 0; z-index: 110; background: #000;
+    flex-direction: column;
+}
+.measure-overlay.open { display: flex; }
+.m-top {
+    display: flex; align-items: center; gap: 8px;
+    padding: calc(10px + env(safe-area-inset-top)) 12px 8px;
+    background: rgba(7,29,73,0.92); border-bottom: 1px solid rgba(255,255,255,0.18);
+}
+.m-chips { display: flex; gap: 6px; overflow-x: auto; flex: 1; scrollbar-width: none; }
+.m-chips::-webkit-scrollbar { display: none; }
+.m-chip {
+    flex-shrink: 0; border-radius: 16px; padding: 7px 12px; font-size: 13px; font-weight: 800;
+    background: rgba(255,255,255,0.10); color: white; border: 2px solid rgba(255,255,255,0.25); cursor: pointer;
+}
+.m-chip.on { background: white; color: var(--big-rivers-blue); }
+.m-chip .dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 5px; vertical-align: 0; }
+.m-stage { flex: 1; min-height: 0; position: relative; overflow: hidden; }
+#mCanvas { position: absolute; inset: 0; width: 100%; height: 100%; touch-action: none; display: block; }
+.m-panel {
+    background: rgba(7,29,73,0.95); border-top: 1px solid rgba(255,255,255,0.18);
+    padding: 10px 14px calc(12px + env(safe-area-inset-bottom)); max-height: 42vh; overflow-y: auto;
+}
+.m-help { font-size: 13.5px; color: rgba(255,255,255,0.85); margin-bottom: 8px; line-height: 1.35; }
+.m-help b { color: var(--gold); }
+.m-row { display: flex; gap: 8px; align-items: center; margin-bottom: 8px; }
+.m-row select, .m-row input {
+    font-size: 15px; color: white; background: rgba(255,255,255,0.10); border: 1px solid rgba(255,255,255,0.3);
+    border-radius: 10px; padding: 8px 10px; font-family: inherit; min-width: 0;
+}
+.m-row select { flex: 1; }
+.m-row select option { color: #071D49; }
+.m-row input { width: 86px; }
+.m-row label { font-size: 13px; display: flex; align-items: center; gap: 6px; }
+.m-res { display: flex; align-items: center; gap: 8px; padding: 7px 0; border-top: 1px solid rgba(255,255,255,0.12); font-size: 14px; }
+.m-res .what { flex: 1; font-variant-numeric: tabular-nums; }
+.m-res .what small { color: rgba(255,255,255,0.6); }
+.conf { font-weight: 800; padding: 2px 8px; border-radius: 10px; font-size: 12.5px; }
+.conf.hi { background: rgba(52,199,89,0.25); color: #6ee38f; }
+.conf.md { background: rgba(241,180,52,0.25); color: var(--gold); }
+.conf.lo { background: rgba(255,69,58,0.25); color: #ff8a80; }
+.measure-btn {
+    width: 100%; max-width: 480px; padding: 14px 0; border-radius: 14px; border: 2px solid var(--gold);
+    background: rgba(241,180,52,0.14); color: var(--gold); font-size: 15px; font-weight: 800; cursor: pointer; margin-bottom: 12px;
+}
+.measure-btn:active { background: var(--gold); color: var(--big-rivers-blue); }
+.est-line { font-size: 12.5px; color: rgba(255,255,255,0.8); }
+
 /* toast */
 .toast {
     position: fixed; left: 50%; bottom: 120px; transform: translateX(-50%) translateY(20px);
@@ -588,6 +640,7 @@ input[type=file] { display: none; }
 <div class="gallery-overlay" id="galleryOverlay">
   <div class="gallery-topbar">
     <span class="gallery-counter" id="galCounter"></span>
+    <button class="close-x" id="galLabelBtn" onclick="toggleGalLabel()" style="margin-left:auto;margin-right:8px">🏷 Label</button>
     <button class="close-x" onclick="closeGallery()">✕</button>
   </div>
   <div class="gallery-stage" id="galleryStage">
@@ -605,6 +658,16 @@ input[type=file] { display: none; }
     <button class="gallery-action-btn btn-share" onclick="shareAll()">⬆ Share All</button>
     <button class="gallery-action-btn btn-zip" onclick="exportZip()">📦 ZIP</button>
   </div>
+</div>
+
+<!-- MEASURE -->
+<div class="measure-overlay" id="measureOverlay">
+  <div class="m-top">
+    <div class="m-chips" id="mChips"></div>
+    <button class="close-x" onclick="closeMeasure()">Done</button>
+  </div>
+  <div class="m-stage" id="mStage"><canvas id="mCanvas"></canvas></div>
+  <div class="m-panel" id="mPanel"></div>
 </div>
 
 <div class="toast" id="toast"></div>
@@ -629,8 +692,8 @@ const DECLINATION = -5.35;
 /* ── VERSION BADGE ─────────────────────────────────────────────────────────
    Bump APP_VERSION on every push. Each version shows its own sci-fi emoji,
    so a glance at the top-right corner tells you the new build is live.     */
-const APP_VERSION = "1.5";
-const APP_BUILD   = "2026-12-18 23:35";
+const APP_VERSION = "1.6";
+const APP_BUILD   = "2026-12-19 00:50";
 const VERSION_EMOJI = ["🚀","🛸","👽","🤖","🪐","👾","🛰️","☄️","🌌","🔭","🧑‍🚀","🌠"];
 function versionEmoji() {
   const [maj, min] = APP_VERSION.split(".").map(Number);
@@ -908,6 +971,7 @@ function pipeCardHTML(i) {
             <label for="pMat${i}">Material</label>
             <select id="pMat${i}">${matOptions(p.mat)}</select>
           </div>
+          ${(() => { const e = S.measure && estimatePipe(i); return e ? `<div class="field full"><div class="est-line">📐 Photo estimate ${e.inches.toFixed(1)}" → <b>${e.nom}"</b> <span class="conf ${confClass(e.conf)}">${e.conf}%</span></div></div>` : ""; })()}
           <div class="field">
             <label for="pFlow${i}">Flow</label>
             <select id="pFlow${i}">
@@ -966,6 +1030,7 @@ function renderShotCard(sh, anim) {
   if (!sh.main) { box.innerHTML = ""; return; }
   const b = S.bottom;
   box.innerHTML = `<div style="width:100%;max-width:480px">
+      <button class="measure-btn" onclick="openMeasure()">📐 Measure pipe sizes on photo${S.photos.down ? "" : " (take photo first)"}</button>
       <div class="card"${anim ? "" : ' style="animation:none"'}>
         <div class="card-title">Structure bottom</div>
         <div class="field">
@@ -997,6 +1062,7 @@ async function mainPipeCount(d) {
     const n = S.pipes.length, p = S.pipes[n - 1];
     if ((p.size || p.mat || p.src || p.dir != null || p.note) && !confirm(`Remove Pipe ${n} and its data?`)) return;
     S.pipes.pop();
+    if (S.measure) delete S.measure.pipes[S.pipes.length];
   } else {
     if (S.pipes.length >= 12) return;
     S.pipes.push(newPipe());
@@ -1051,6 +1117,10 @@ function uploadPhotos() {
    keeps its own date and GPS from the photo's EXIF when it has them.      */
 async function storePhoto(file, sh, live) {
   await idbPut(pk(sh.key), file);
+  if (sh.key === "down" && S.measure) {           // new photo = old taps no longer line up
+    S.measure.ref.a = S.measure.ref.b = null;
+    S.measure.pipes = {};
+  }
   const ex = readExifBasics(new Uint8Array(await file.slice(0, 256 * 1024).arrayBuffer()));
   const gps = ex.gps || (live && gpsCache ? { ...gpsCache } : null);
   S.photos[sh.key] = {
@@ -1401,14 +1471,16 @@ function csvCell(v) {
 }
 function buildCSV() {
   const head = ["Structure","Item","Direction_deg","Direction","Size_in","Material","Flow",
-                "Invert_Depth_ft","Invert_Elev_ft","Entered_As","Rim_Elev_ft","Photos","Notes","Crew","Date"];
+                "Invert_Depth_ft","Invert_Elev_ft","Entered_As","Rim_Elev_ft","Photos","Notes","Crew","Date",
+                "Photo_Est_in","Photo_Est_Nominal_in","Photo_Est_Confidence_pct"];
   const rows = [head];
   const base = { struct: safeStruct(), rim: f2(S.rim), crew: S.crew, date: S.date };
   S.pipes.forEach((p, i) => {
     const files = shots.filter(s => (s.main || s.key === `p${i + 1}` || s.key === `p${i + 1}c`) && S.photos[s.key]).map(fileName).join(" | ");
     rows.push([base.struct, `Pipe ${i + 1}`, p.dir != null ? Math.round(p.dir) : "", p.dir != null ? card16(p.dir) : "",
       p.size, p.mat, p.flow, f2(p.depth), f2(p.elev), p.src === "depth" ? "Depth" : p.src === "elev" ? "Elevation" : "",
-      base.rim, files, p.note, base.crew, base.date]);
+      base.rim, files, p.note, base.crew, base.date,
+      ...(() => { const e = S.measure && estimatePipe(i); return e ? [e.inches.toFixed(1), e.nom, e.conf] : ["", "", ""]; })()]);
   });
   const b = S.bottom;
   if (b.src != null) {
@@ -1487,6 +1559,10 @@ async function exportZip() {
     const meta = S.photos[sh.key];
     folder.file(fileName(sh), await injectExif(blob, exifDescription(sh), meta));
     files[sh.key] = fileName(sh);
+    try {
+      const lab = await renderLabeled(sh, blob);
+      if (lab) folder.file(labeledName(sh), await injectExif(lab, exifDescription(sh) + " | LABELED COPY", meta));
+    } catch (err) { console.warn("label:", err); }
   }
   folder.file(`${safeStruct()}_data.csv`, buildCSV());
   folder.file(`${safeStruct()}_summary.txt`, buildSummary());
@@ -1508,6 +1584,10 @@ async function shareAll() {
     if (!blob) continue;
     const ex = await injectExif(blob, exifDescription(sh), S.photos[sh.key]);
     files.push(new File([ex], fileName(sh), { type: "image/jpeg" }));
+    try {
+      const lab = await renderLabeled(sh, blob);
+      if (lab) files.push(new File([await injectExif(lab, exifDescription(sh) + " | LABELED COPY", S.photos[sh.key])], labeledName(sh), { type: "image/jpeg" }));
+    } catch (err) { console.warn("label:", err); }
   }
   files.push(new File([buildCSV()], `${safeStruct()}_data.csv`, { type: "text/csv" }));
   if (navigator.canShare && navigator.canShare({ files })) {
@@ -1697,6 +1777,378 @@ async function injectExif(blob, desc, meta) {
   }
 }
 
+/* ═══════════════ PIPE SIZE PRE-ANALYSIS (📐 Measure) ═══════════════
+   Scale comes from a reference of known size tapped on the photo,
+   ideally at pipe depth (the barrel at the floor, or the field board).
+   inches = pipe pixels × (reference inches ÷ reference pixels)
+   The estimate is rounded to the nearest standard size, with a rough
+   confidence from: how close to that size, image resolution, and
+   whether the reference is at the same depth as the pipes.               */
+const REF_PRESETS = [
+  { id: "b48",  label: '48" MH barrel (tap across at the floor)', inches: 48, same: true },
+  { id: "b60",  label: '60" MH barrel (at the floor)',            inches: 60, same: true },
+  { id: "b72",  label: '72" MH barrel (at the floor)',            inches: 72, same: true },
+  { id: "brd",  label: 'Field board, 6 squares = 180 mm',         inches: 180 / 25.4, same: true },
+  { id: "cst",  label: '24" casting opening (top — not at pipe depth)', inches: 24, same: false },
+  { id: "cus",  label: "Custom size…",                             inches: null, same: true }
+];
+const PIPE_COLORS = ["#34c759", "#2fd5ff", "#ff6bd6", "#ff9f0a", "#bf5af2", "#ff453a", "#64d2ff", "#ffd60a", "#30d158", "#ac8e68", "#5e5ce6", "#ff375f"];
+const NOMINAL = SIZES;
+
+function ensureMeasure() {
+  if (!S.measure) S.measure = { ref: { a: null, b: null, preset: "b48", inches: 48, same: true }, pipes: {} };
+  return S.measure;
+}
+const pxDist = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
+function nearestNominal(x) {
+  let best = NOMINAL[0];
+  for (const n of NOMINAL) if (Math.abs(n - x) < Math.abs(best - x)) best = n;
+  return best;
+}
+/* Confidence 35–100%. 100% = lands exactly on a standard size with a large,
+   same-depth reference; 35% floor = exactly halfway between two sizes.       */
+function estimatePipe(i) {
+  const m = S.measure, r = m && m.ref, pm = m && m.pipes[i];
+  if (!r || !r.a || !r.b || !r.inches || !pm || !pm.a || !pm.b) return null;
+  const refPx = pxDist(r.a, r.b), pipePx = pxDist(pm.a, pm.b);
+  if (refPx < 5 || pipePx < 3) return null;
+  const inches = pipePx * (r.inches / refPx);
+  const nom = nearestNominal(inches);
+  const k = NOMINAL.indexOf(nom);
+  const other = inches >= nom ? (NOMINAL[k + 1] || nom * 1.1) : (NOMINAL[k - 1] || nom * 0.6);
+  const half = Math.abs(other - nom) / 2;
+  const cFit = Math.max(0, 1 - Math.abs(inches - nom) / half);
+  const cScale = refPx >= 400 ? 1 : refPx >= 150 ? 0.85 : 0.6;
+  const cPipe = pipePx >= 120 ? 1 : pipePx >= 50 ? 0.85 : 0.6;
+  const cRef = r.same ? 1 : 0.7;
+  const conf = Math.round(100 * (0.35 + 0.65 * cFit) * cScale * cPipe * cRef);
+  return { inches: Math.round(inches * 10) / 10, nom, conf };
+}
+function confClass(c) { return c >= 75 ? "hi" : c >= 50 ? "md" : "lo"; }
+
+/* ── measure screen ── */
+let MZ = null;   // { bmp, w, h, target, view:{s,ox,oy}, fit, pointers, mode, drag }
+const mCanvas = $("mCanvas"), mctx = mCanvas.getContext("2d");
+
+async function loadBitmap(blob) {
+  try { return await createImageBitmap(blob, { imageOrientation: "from-image" }); }
+  catch (e) { return await createImageBitmap(blob); }
+}
+async function openMeasure() {
+  if (!S.photos.down) { toast("Take or add the Looking Down photo first"); return; }
+  const blob = await idbGet(pk("down")).catch(() => null);
+  if (!blob) { toast("Photo not found on this phone"); return; }
+  let bmp;
+  try { bmp = await loadBitmap(blob); } catch (e) { alert("Can't open this photo for measuring: " + e.message); return; }
+  ensureMeasure();
+  MZ = { bmp, w: bmp.width, h: bmp.height, target: "ref", view: { s: 1, ox: 0, oy: 0 }, fit: 1, pointers: new Map(), mode: null, drag: null };
+  $("measureOverlay").classList.add("open");
+  mRenderChrome();
+  requestAnimationFrame(() => { mLayout(); mDraw(); });
+}
+function closeMeasure() {
+  $("measureOverlay").classList.remove("open");
+  if (MZ && MZ.bmp && MZ.bmp.close) MZ.bmp.close();
+  MZ = null;
+  save();
+  updateUI(false);
+}
+function mLayout() {
+  const r = $("mStage").getBoundingClientRect(), dpr = window.devicePixelRatio || 1;
+  mCanvas.width = Math.round(r.width * dpr); mCanvas.height = Math.round(r.height * dpr);
+  const s = Math.min(r.width / MZ.w, r.height / MZ.h);
+  MZ.fit = s;
+  MZ.view = { s, ox: (r.width - MZ.w * s) / 2, oy: (r.height - MZ.h * s) / 2 };
+}
+/* re-fit whenever the photo area changes size (panel grows, phone rotates).
+   Keeps the current zoom/pan relative to the fitted size.                  */
+let _mStageSize = "";
+new ResizeObserver(() => {
+  if (!MZ) return;
+  const r = $("mStage").getBoundingClientRect(), key = `${Math.round(r.width)}x${Math.round(r.height)}`;
+  if (key === _mStageSize) return;
+  const zoomed = MZ.view.s > MZ.fit * 1.01;
+  const keep = zoomed ? { rel: MZ.view.s / MZ.fit, c: toImg(r.width / 2, r.height / 2) } : null;
+  _mStageSize = key;
+  mLayout();
+  if (keep) {
+    MZ.view.s = MZ.fit * keep.rel;
+    MZ.view.ox = r.width / 2 - keep.c[0] * MZ.view.s;
+    MZ.view.oy = r.height / 2 - keep.c[1] * MZ.view.s;
+  }
+  mDraw();
+}).observe($("mStage"));
+const toImg = (x, y) => [(x - MZ.view.ox) / MZ.view.s, (y - MZ.view.oy) / MZ.view.s];
+const toScr = p => [p[0] * MZ.view.s + MZ.view.ox, p[1] * MZ.view.s + MZ.view.oy];
+function targetObj(t) {
+  const m = ensureMeasure();
+  if (t === "ref") return m.ref;
+  if (!m.pipes[t]) m.pipes[t] = { a: null, b: null };
+  return m.pipes[t];
+}
+function targetColor(t) { return t === "ref" ? "#F1B434" : PIPE_COLORS[t % PIPE_COLORS.length]; }
+
+function mRenderChrome() {
+  const m = ensureMeasure();
+  const chip = (t, label) => {
+    const o = t === "ref" ? m.ref : m.pipes[t];
+    const done = o && o.a && o.b;
+    return `<button class="m-chip${MZ.target === t ? " on" : ""}" onclick="mSetTarget(${t === "ref" ? "'ref'" : t})"><span class="dot" style="background:${targetColor(t)}"></span>${label}${done ? " ✓" : ""}</button>`;
+  };
+  $("mChips").innerHTML = chip("ref", "📏 Scale") + S.pipes.map((_, i) => chip(i, `P${i + 1}`)).join("");
+
+  const r = m.ref;
+  let help;
+  if (MZ.target === "ref") {
+    help = `<b>Step 1 — scale.</b> Tap the two ends of something with a known size, at the same depth as the pipes. Best: tap across the <b>barrel wall to wall at the floor</b>. Pinch to zoom, drag a dot to fine-tune.`;
+  } else {
+    help = `<b>Pipe ${MZ.target + 1}.</b> Tap the two <b>inside edges across the opening's longest width</b> (not the grout or bell). Pipes in the side walls look squashed from above, so measure along the long side of the oval.`;
+  }
+  const presetOpts = REF_PRESETS.map(p => `<option value="${p.id}"${p.id === r.preset ? " selected" : ""}>${esc(p.label)}</option>`).join("");
+  const rows = S.pipes.map((p, i) => {
+    const e = estimatePipe(i);
+    if (!e) return `<div class="m-res"><span class="dot" style="display:inline-block;width:10px;height:10px;border-radius:50%;background:${targetColor(i)}"></span><span class="what">P${i + 1} <small>— not measured</small></span></div>`;
+    const using = String(p.size) === String(e.nom);
+    return `<div class="m-res"><span class="dot" style="display:inline-block;width:10px;height:10px;border-radius:50%;background:${targetColor(i)}"></span>
+      <span class="what">P${i + 1} ≈ ${e.inches.toFixed(1)}" → <b>${e.nom}"</b> <small>${p.size && !using ? `(entered ${esc(p.size)}")` : ""}</small></span>
+      <span class="conf ${confClass(e.conf)}">${e.conf}%</span>
+      <button class="mini-btn" style="height:34px" onclick="mUseSize(${i})">${using ? "✓ Set" : `Use ${e.nom}"`}</button></div>`;
+  }).join("");
+  $("mPanel").innerHTML = `
+    <div class="m-help">${help}</div>
+    <div class="m-row">
+      <select id="mPreset" aria-label="Scale reference">${presetOpts}</select>
+      <input id="mRefIn" class="mono" inputmode="decimal" value="${r.inches != null ? (Math.round(r.inches * 100) / 100) : ""}" aria-label="Reference inches"><span>in</span>
+    </div>
+    <div class="m-row">
+      <label><input type="checkbox" id="mSame"${r.same ? " checked" : ""} style="width:auto"> Reference is at pipe depth</label>
+      <span style="flex:1"></span>
+      <button class="mini-btn" style="height:34px;background:rgba(255,59,48,0.85)" onclick="mClearTarget()">Clear ${MZ.target === "ref" ? "scale" : "P" + (MZ.target + 1)}</button>
+    </div>
+    ${rows}
+    <div class="derived" style="margin-top:6px">Rough estimate — check against the record or a tape before relying on it.</div>`;
+  $("mPreset").addEventListener("change", e => {
+    const p = REF_PRESETS.find(x => x.id === e.target.value);
+    r.preset = p.id;
+    if (p.inches != null) r.inches = p.inches;
+    else { const v = num(prompt("Reference size in inches", r.inches || "")); if (v && !Number.isNaN(v)) r.inches = v; }
+    r.same = p.same;
+    save(); mRenderChrome(); mDraw();
+  });
+  $("mRefIn").addEventListener("change", e => {
+    const v = num(e.target.value);
+    if (v && !Number.isNaN(v) && v > 0) { r.inches = v; r.preset = "cus"; }
+    save(); mRenderChrome(); mDraw();
+  });
+  $("mSame").addEventListener("change", e => { r.same = e.target.checked; save(); mRenderChrome(); });
+}
+function mSetTarget(t) { MZ.target = t; mRenderChrome(); mDraw(); }
+function mClearTarget() { const o = targetObj(MZ.target); o.a = null; o.b = null; save(); mRenderChrome(); mDraw(); }
+function mUseSize(i) {
+  const e = estimatePipe(i);
+  if (!e) return;
+  S.pipes[i].size = String(e.nom);
+  save(); mRenderChrome();
+  toast(`Pipe ${i + 1} set to ${e.nom}"`);
+}
+function mPlace(pt) {
+  pt = [Math.max(0, Math.min(MZ.w, pt[0])), Math.max(0, Math.min(MZ.h, pt[1]))];
+  const o = targetObj(MZ.target);
+  if (!o.a) o.a = pt;
+  else if (!o.b) o.b = pt;
+  else if (pxDist(pt, o.a) < pxDist(pt, o.b)) o.a = pt; else o.b = pt;
+  // after a full scale line, move on to the first pipe without a line
+  if (MZ.target === "ref" && o.a && o.b) {
+    const next = S.pipes.findIndex((_, i) => !(S.measure.pipes[i] && S.measure.pipes[i].b));
+    if (next >= 0) setTimeout(() => mSetTarget(next), 250);
+  } else if (MZ.target !== "ref" && o.a && o.b) {
+    const next = S.pipes.findIndex((_, i) => i > MZ.target && !(S.measure.pipes[i] && S.measure.pipes[i].b));
+    if (next >= 0) setTimeout(() => mSetTarget(next), 250);
+  }
+  save(); mRenderChrome(); mDraw();
+}
+
+function drawMeasureLine(ctx, a, b, color, text, lw, font, toS) {
+  const A = toS(a), B = toS(b);
+  ctx.save();
+  ctx.lineCap = "round";
+  ctx.strokeStyle = "rgba(0,0,0,0.6)"; ctx.lineWidth = lw + 3;
+  ctx.beginPath(); ctx.moveTo(A[0], A[1]); ctx.lineTo(B[0], B[1]); ctx.stroke();
+  ctx.strokeStyle = color; ctx.lineWidth = lw;
+  ctx.beginPath(); ctx.moveTo(A[0], A[1]); ctx.lineTo(B[0], B[1]); ctx.stroke();
+  // end ticks
+  const ang = Math.atan2(B[1] - A[1], B[0] - A[0]) + Math.PI / 2, tl = lw * 3.2;
+  for (const P of [A, B]) {
+    ctx.beginPath();
+    ctx.moveTo(P[0] - Math.cos(ang) * tl, P[1] - Math.sin(ang) * tl);
+    ctx.lineTo(P[0] + Math.cos(ang) * tl, P[1] + Math.sin(ang) * tl);
+    ctx.stroke();
+  }
+  if (text) {
+    ctx.font = font;
+    const mx = (A[0] + B[0]) / 2, my = (A[1] + B[1]) / 2;
+    const px = parseFloat((/(\d+(?:\.\d+)?)px/.exec(font) || [0, 14])[1]);   // font size, not weight
+    const tw = ctx.measureText(text).width, th = px * 1.35;
+    const y = my - lw * 3 - th;
+    ctx.fillStyle = "rgba(7,29,73,0.85)";
+    ctx.fillRect(mx - tw / 2 - th * 0.3, y, tw + th * 0.6, th);
+    ctx.strokeStyle = color; ctx.lineWidth = Math.max(1, lw / 2);
+    ctx.strokeRect(mx - tw / 2 - th * 0.3, y, tw + th * 0.6, th);
+    ctx.fillStyle = "white"; ctx.textAlign = "center"; ctx.textBaseline = "middle";
+    ctx.fillText(text, mx, y + th / 2);
+  }
+  ctx.restore();
+}
+function lineText(t) {
+  const m = S.measure;
+  if (t === "ref") return `${Math.round(m.ref.inches * 10) / 10}" ref`;
+  const e = estimatePipe(t);
+  return e ? `P${t + 1} ${e.nom}" (${e.inches.toFixed(1)}) ${e.conf}%` : `P${t + 1}`;
+}
+function mDraw() {
+  if (!MZ) return;
+  const dpr = window.devicePixelRatio || 1, ctx = mctx;
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  const cw = mCanvas.width / dpr, ch = mCanvas.height / dpr;
+  ctx.fillStyle = "#000"; ctx.fillRect(0, 0, cw, ch);
+  const v = MZ.view;
+  ctx.imageSmoothingQuality = "high";
+  ctx.drawImage(MZ.bmp, v.ox, v.oy, MZ.w * v.s, MZ.h * v.s);
+  const m = S.measure;
+  const all = ["ref", ...S.pipes.map((_, i) => i)];
+  for (const t of all) {
+    const o = t === "ref" ? m.ref : m.pipes[t];
+    if (!o) continue;
+    const col = targetColor(t), active = MZ.target === t;
+    if (o.a && o.b) drawMeasureLine(ctx, o.a, o.b, col, lineText(t), active ? 3 : 2, "700 13px -apple-system,sans-serif", toScr);
+    for (const p of [o.a, o.b]) {
+      if (!p) continue;
+      const P = toScr(p);
+      ctx.beginPath(); ctx.arc(P[0], P[1], active ? 11 : 7, 0, Math.PI * 2);
+      ctx.fillStyle = active ? "rgba(255,255,255,0.25)" : "rgba(0,0,0,0.3)"; ctx.fill();
+      ctx.lineWidth = 2.5; ctx.strokeStyle = col; ctx.stroke();
+      ctx.beginPath(); ctx.arc(P[0], P[1], 2, 0, Math.PI * 2); ctx.fillStyle = col; ctx.fill();
+    }
+  }
+  // magnifier while dragging a dot
+  if (MZ.drag) {
+    const o = targetObj(MZ.drag.t), p = o[MZ.drag.k];
+    if (p) {
+      const R = 62, zoom = 3, P = toScr(p);
+      const cx = P[0] < cw / 2 ? cw - R - 12 : R + 12, cy = R + 12;
+      const src = (2 * R) / (v.s * zoom);
+      ctx.save();
+      ctx.beginPath(); ctx.arc(cx, cy, R, 0, Math.PI * 2); ctx.clip();
+      ctx.fillStyle = "#000"; ctx.fillRect(cx - R, cy - R, 2 * R, 2 * R);
+      ctx.drawImage(MZ.bmp, p[0] - src / 2, p[1] - src / 2, src, src, cx - R, cy - R, 2 * R, 2 * R);
+      ctx.strokeStyle = targetColor(MZ.drag.t); ctx.lineWidth = 1.5;
+      ctx.beginPath(); ctx.moveTo(cx - R, cy); ctx.lineTo(cx + R, cy); ctx.moveTo(cx, cy - R); ctx.lineTo(cx, cy + R); ctx.stroke();
+      ctx.restore();
+      ctx.beginPath(); ctx.arc(cx, cy, R, 0, Math.PI * 2); ctx.lineWidth = 3; ctx.strokeStyle = "white"; ctx.stroke();
+    }
+  }
+}
+/* touch: tap = place dot · drag a dot = move it · one-finger drag = pan · pinch = zoom */
+function mPos(e) { const r = mCanvas.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; }
+mCanvas.addEventListener("pointerdown", e => {
+  if (!MZ) return;
+  mCanvas.setPointerCapture(e.pointerId);
+  const pos = mPos(e);
+  MZ.pointers.set(e.pointerId, pos);
+  if (MZ.pointers.size === 2) {
+    const [p1, p2] = [...MZ.pointers.values()];
+    MZ.mode = "pinch"; MZ.drag = null;
+    MZ.pinch = { d0: pxDist(p1, p2), s0: MZ.view.s, mid: toImg((p1[0] + p2[0]) / 2, (p1[1] + p2[1]) / 2) };
+    return;
+  }
+  const o = targetObj(MZ.target);
+  for (const k of ["a", "b"]) {
+    if (o[k] && pxDist(toScr(o[k]), pos) < 30) { MZ.mode = "drag"; MZ.drag = { t: MZ.target, k }; mDraw(); return; }
+  }
+  MZ.mode = "tap"; MZ.start = pos; MZ.last = pos;
+});
+mCanvas.addEventListener("pointermove", e => {
+  if (!MZ || !MZ.pointers.has(e.pointerId)) return;
+  const pos = mPos(e);
+  MZ.pointers.set(e.pointerId, pos);
+  if (MZ.mode === "pinch" && MZ.pointers.size === 2) {
+    const [p1, p2] = [...MZ.pointers.values()];
+    const s = Math.max(MZ.fit, Math.min(MZ.fit * 14, MZ.pinch.s0 * pxDist(p1, p2) / MZ.pinch.d0));
+    const mid = [(p1[0] + p2[0]) / 2, (p1[1] + p2[1]) / 2];
+    MZ.view.s = s;
+    MZ.view.ox = mid[0] - MZ.pinch.mid[0] * s;
+    MZ.view.oy = mid[1] - MZ.pinch.mid[1] * s;
+    mDraw(); return;
+  }
+  if (MZ.mode === "drag") {
+    const o = targetObj(MZ.drag.t), ip = toImg(pos[0], pos[1]);
+    o[MZ.drag.k] = [Math.max(0, Math.min(MZ.w, ip[0])), Math.max(0, Math.min(MZ.h, ip[1]))];
+    mDraw(); return;
+  }
+  if (MZ.mode === "tap" && pxDist(pos, MZ.start) > 8) MZ.mode = "pan";
+  if (MZ.mode === "pan") {
+    MZ.view.ox += pos[0] - MZ.last[0]; MZ.view.oy += pos[1] - MZ.last[1];
+    MZ.last = pos; mDraw();
+  }
+});
+function mPointerEnd(e) {
+  if (!MZ || !MZ.pointers.has(e.pointerId)) return;
+  const pos = mPos(e);
+  MZ.pointers.delete(e.pointerId);
+  if (MZ.mode === "tap") mPlace(toImg(pos[0], pos[1]));
+  if (MZ.mode === "drag") { MZ.drag = null; save(); mRenderChrome(); mDraw(); }
+  if (MZ.pointers.size === 0) MZ.mode = null;
+  else if (MZ.mode === "pinch") { MZ.mode = "pan"; MZ.last = [...MZ.pointers.values()][0]; }
+}
+mCanvas.addEventListener("pointerup", mPointerEnd);
+mCanvas.addEventListener("pointercancel", mPointerEnd);
+
+/* ── labeled copy of a photo (burned-in text + measure lines) ── */
+function pipeSummary(p, i) {
+  const bits = [`P${i + 1}`];
+  if (p.dir != null) bits.push(`${card16(p.dir)} ${Math.round(p.dir)}°`);
+  bits.push(p.size ? `${p.size}"` : `?"`);
+  if (p.mat) bits.push(p.mat);
+  if (p.flow) bits.push(p.flow);
+  if (p.depth != null || p.elev != null) bits.push(`Inv ${p.depth != null ? f2(p.depth) + "'" : "-"}${p.elev != null ? " / El " + f2(p.elev) : ""}`);
+  const e = S.measure && estimatePipe(i);
+  if (e) bits.push(`[est ${e.inches.toFixed(1)}" → ${e.nom}" · ${e.conf}%]`);
+  return bits.join("  ");
+}
+async function renderLabeled(sh, blob) {
+  const bmp = await loadBitmap(blob);
+  const W = bmp.width, H = bmp.height, u = Math.max(W, H) / 1000;
+  const fs = Math.round(17 * u), lh = Math.round(fs * 1.45), pad = Math.round(14 * u);
+  const lines = [];
+  lines.push({ t: `${safeStruct()}  ·  ${sh.label}  ·  ${S.date.slice(0, 4)}-${S.date.slice(4, 6)}-${S.date.slice(6)}${S.rim != null ? `  ·  Rim ${f2(S.rim)}` : ""}`, bold: true, color: "#F1B434" });
+  S.pipes.forEach((p, i) => lines.push({ t: pipeSummary(p, i), color: sh.main && S.measure && S.measure.pipes[i] && S.measure.pipes[i].b ? PIPE_COLORS[i % PIPE_COLORS.length] : "#ffffff" }));
+  if (S.bottom.src != null) lines.push({ t: `Bottom  ${f2(S.bottom.depth) || "-"}'${S.bottom.elev != null ? " / El " + f2(S.bottom.elev) : ""}`, color: "#ffffff" });
+  lines.push({ t: `City of Saint Paul Public Works · MH Capture v${APP_VERSION}${S.crew ? " · " + S.crew : ""}`, color: "rgba(255,255,255,0.6)", small: true });
+  const stripH = pad * 2 + lh * lines.length;
+  const cv = document.createElement("canvas");
+  cv.width = W; cv.height = H + stripH;
+  const ctx = cv.getContext("2d");
+  ctx.drawImage(bmp, 0, 0);
+  if (bmp.close) bmp.close();
+  if (sh.main && S.measure) {
+    const id = p => p;
+    const m = S.measure, lw = Math.max(3, Math.round(4 * u)), font = `700 ${Math.round(18 * u)}px -apple-system,Segoe UI,Roboto,sans-serif`;
+    if (m.ref.a && m.ref.b) drawMeasureLine(ctx, m.ref.a, m.ref.b, "#F1B434", lineText("ref"), lw, font, id);
+    S.pipes.forEach((_, i) => { const o = m.pipes[i]; if (o && o.a && o.b) drawMeasureLine(ctx, o.a, o.b, PIPE_COLORS[i % PIPE_COLORS.length], lineText(i), lw, font, id); });
+  }
+  ctx.fillStyle = "#071D49";
+  ctx.fillRect(0, H, W, stripH);
+  ctx.fillStyle = "#F1B434"; ctx.fillRect(0, H, W, Math.max(3, Math.round(4 * u)));
+  ctx.textBaseline = "middle"; ctx.textAlign = "left";
+  lines.forEach((ln, k) => {
+    ctx.font = `${ln.bold ? 800 : 600} ${ln.small ? Math.round(fs * 0.8) : fs}px -apple-system,Segoe UI,Roboto,sans-serif`;
+    ctx.fillStyle = ln.color;
+    ctx.fillText(ln.t, pad, H + pad + lh * k + lh / 2, W - pad * 2);
+  });
+  return await new Promise(res => cv.toBlob(b => res(b), "image/jpeg", 0.9));
+}
+function labeledName(sh) { return fileName(sh).replace(/\.jpg$/i, "_LABEL.jpg"); }
+
 /* ═══════════════ GALLERY ═══════════════ */
 let galKeys = [], galIdx = 0;
 async function openGallery(key) {
@@ -1714,14 +2166,25 @@ async function openGallery(key) {
   galIdx = Math.max(0, key ? galKeys.indexOf(key) : galKeys.length - 1);
   showGal();
 }
-function showGal() {
+let galShowLabel = false, galLabelUrl = null;
+function toggleGalLabel() { galShowLabel = !galShowLabel; showGal(); }
+async function showGal() {
   const key = galKeys[galIdx];
   const sh = shots.find(s => s.key === key);
   const img = $("galImg");
+  $("galLabelBtn").textContent = galShowLabel ? "🖼 Original" : "🏷 Label";
   img.classList.add("fade-out");
-  setTimeout(() => { img.src = thumbUrls[key] || ""; img.classList.remove("fade-out"); }, 120);
-  $("galLabel").textContent = sh.label;
-  $("galFile").textContent = fileName(sh);
+  let src = thumbUrls[key] || "";
+  if (galShowLabel) {
+    try {
+      const blob = await idbGet(pk(key));
+      const lab = blob && await renderLabeled(sh, blob);
+      if (lab) { if (galLabelUrl) URL.revokeObjectURL(galLabelUrl); galLabelUrl = URL.createObjectURL(lab); src = galLabelUrl; }
+    } catch (e) { console.warn(e); }
+  }
+  setTimeout(() => { img.src = src; img.classList.remove("fade-out"); }, 120);
+  $("galLabel").textContent = sh.label + (galShowLabel ? " · labeled" : "");
+  $("galFile").textContent = galShowLabel ? labeledName(sh) : fileName(sh);
   $("galCounter").textContent = `${galIdx + 1} / ${galKeys.length}`;
   $("galDots").innerHTML = galKeys.map((k, i) => `<button class="gallery-dot${i === galIdx ? " active" : ""}" onclick="galIdx=${i};showGal()"></button>`).join("");
 }
