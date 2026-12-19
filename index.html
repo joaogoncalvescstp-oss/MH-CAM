@@ -728,8 +728,8 @@ const DECLINATION = -5.35;
 /* ── VERSION BADGE ─────────────────────────────────────────────────────────
    Bump APP_VERSION on every push. Each version shows its own sci-fi emoji,
    so a glance at the top-right corner tells you the new build is live.     */
-const APP_VERSION = "2.4";
-const APP_BUILD   = "2026-12-19 13:00";
+const APP_VERSION = "2.5";
+const APP_BUILD   = "2026-12-19 13:20";
 const VERSION_EMOJI = ["🚀","🛸","👽","🤖","🪐","👾","🛰️","☄️","🌌","🔭","🧑‍🚀","🌠"];
 function versionEmoji() {
   const [maj, min] = APP_VERSION.split(".").map(Number);
@@ -3267,17 +3267,19 @@ function pipeConn(i, pairs) {
   const txt = out === true ? `TO ${other || "?"}` : out === false ? `FROM ${other || "?"}` : other;
   return { out, other, src, txt };
 }
+/* Projection square to the ellipse's own centre line (the long axis you lined
+   up): start at its two ends, run at exactly 90° to it. The bearing (or the
+   structure centre) only decides which side is "outward".                   */
 function pipeAxisDir(i) {
   const o = S.measure && S.measure.pipes[i], e = pipeEllipse(o); if (!e) return null;
   const n = S.measure.north, nA = northImgAngle(), p = S.pipes[i];
-  if (nA != null && p.dir != null) {
-    const t = (p.dir + nA) * Math.PI / 180; return { e, u: [Math.sin(t), -Math.cos(t)] };
-  }
-  const c = n ? n.center : [MZ ? MZ.w / 2 : 0, MZ ? MZ.h / 2 : 0];
   const [A, B] = longAxisEnds(o), ax = [B[0] - A[0], B[1] - A[1]], L = Math.hypot(ax[0], ax[1]) || 1;
   let u = [-ax[1] / L, ax[0] / L];
-  if ((e.cx - c[0]) * u[0] + (e.cy - c[1]) * u[1] < 0) u = [-u[0], -u[1]];
-  return { e, u };
+  let out;
+  if (nA != null && p.dir != null) { const t = (p.dir + nA) * Math.PI / 180; out = [Math.sin(t), -Math.cos(t)]; }
+  else { const c = n ? n.center : [MZ ? MZ.w / 2 : 0, MZ ? MZ.h / 2 : 0]; out = [e.cx - c[0], e.cy - c[1]]; }
+  if (u[0] * out[0] + u[1] * out[1] < 0) u = [-u[0], -u[1]];
+  return { e, u, ends: [A, B] };
 }
 function rayExit(P, u, W, H) {      // distance along u from P to the photo edge (0 if P is outside)
   if (P[0] < 0 || P[1] < 0 || P[0] > W || P[1] > H) return 0;
@@ -3292,9 +3294,8 @@ function drawPipeCorridors(ctx, toS, k, W, H, imgW, imgH) {
   S.pipes.forEach((p, i) => {
     const o = S.measure.pipes[i]; if (!(o && o.a && o.b)) return;
     const d = pipeAxisDir(i); if (!d) return;
-    const { e, u } = d, nrm = [-u[1], u[0]];
-    const D = pxDist(...longAxisEnds(o)), col = PIPE_COLORS[i % PIPE_COLORS.length];
-    const sides = [1, -1].map(s => [e.cx + nrm[0] * s * D / 2, e.cy + nrm[1] * s * D / 2]);
+    const { e, u } = d, col = PIPE_COLORS[i % PIPE_COLORS.length];
+    const sides = d.ends;                       // the two ends of the ellipse centre line
     ctx.save();
     ctx.lineCap = "round";
     for (const P of sides) {
