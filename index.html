@@ -648,6 +648,16 @@ input[type=file] { display: none; }
       <div class="derived" style="margin-top:8px">Civil 3D design pipe network — used to identify pipes (size, material, direction). Your field measurements are the as-built record; design never overwrites them. Coordinates: Ramsey County, NAD83, US ft (N E).</div>
     </div>
 
+    <div class="card" style="animation:none" id="ptsCard">
+      <div class="card-title">Field points — existing structures (no numbers yet)</div>
+      <div id="ptsStatus" class="derived">No field points loaded.</div>
+      <div class="btn-row" style="margin-top:10px">
+        <button class="big-btn blue" style="padding:12px 0" onclick="$('ptsInput').click()">📍 Load points (CSV/TXT)</button>
+        <button class="big-btn gold" style="padding:12px 0;flex:0 0 32%" onclick="openMap()">🗺 Map</button>
+      </div>
+      <div class="derived" style="margin-top:8px">Comma-delimited <b>P,N,E,Z,D</b> (point, northing, easting, elevation, description), Ramsey County US ft. Each point becomes a structure named by its point number (rename it any time). On the map: tap a point to log its inverts · 🔗 Connect upstream → downstream to add the pipe at both structures · tap a line to ⇄ flip flow or remove. <a href="#" onclick="clearPoints();return false" style="color:#ff8a80">Remove points</a></div>
+    </div>
+
     <div class="card" style="animation:none" id="tableCard">
       <div class="card-title">Pipes &amp; inverts</div>
       <div id="pipeTable"></div>
@@ -749,6 +759,7 @@ input[type=file] { display: none; }
 <input type="file" id="uploadInput" accept="image/*,.jpg,.jpeg,.png,.heic,.heif,.webp" multiple>
 <input type="file" id="restoreInput" accept=".zip,application/zip">
 <input type="file" id="xmlInput" accept=".xml,text/xml,application/xml" multiple>
+<input type="file" id="ptsInput" accept=".csv,.txt,text/csv,text/plain">
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
 <script>
@@ -767,8 +778,8 @@ const DECLINATION = -5.35;
 /* ── VERSION BADGE ─────────────────────────────────────────────────────────
    Bump APP_VERSION on every push. Each version shows its own sci-fi emoji,
    so a glance at the top-right corner tells you the new build is live.     */
-const APP_VERSION = "3.6";
-const APP_BUILD   = "2026-12-20 14:20";
+const APP_VERSION = "3.7";
+const APP_BUILD   = "2026-12-20 17:10";
 const VERSION_EMOJI = ["🚀","🛸","👽","🤖","🪐","👾","🛰️","☄️","🌌","🔭","🧑‍🚀","🌠"];
 function versionEmoji() {
   const [maj, min] = APP_VERSION.split(".").map(Number);
@@ -815,6 +826,7 @@ function savePrefs() { try { localStorage.setItem(LS_PREFS, JSON.stringify({ cre
    "sessions" (every structure, for the Restore list).                    */
 let _saveT = null;
 function save() {
+  if (S.pt && S.struct && S.pt.name !== S.struct) ptRenameCheck();
   S.updated = Date.now();
   try { localStorage.setItem(LS_KEY, JSON.stringify(S)); } catch (e) { console.warn(e); }
   clearTimeout(_saveT);
@@ -1229,7 +1241,7 @@ function asBuiltCardHTML(anim) {
   const pairs = linkedRecord() ? pairPipes() : [];
   const rows = [abRowHTML("abRim", "Rim", "elevation", null, "rim", pairs)];
   S.pipes.forEach((p, i) => {
-    const sub = [p.dir != null ? card8(p.dir) : "", p.size ? p.size + '"' : "", p.mat || ""].filter(Boolean).join(" ");
+    const sub = [p.dir != null ? card8(p.dir) : "", p.size ? p.size + '"' : "", p.mat || "", pipeConn(i, pairs).txt].filter(Boolean).join(" ");
     rows.push(abRowHTML(`abInv${i}`, `P${i + 1}`, sub, p, i, pairs));
   });
   rows.push(abRowHTML("abBot", "Sump", "bottom", S.bottom, "bottom", pairs));
@@ -1241,6 +1253,7 @@ function asBuiltCardHTML(anim) {
         <button class="${S.mode === "elev" ? "on" : ""}" style="padding:5px 9px;font-size:12px" onclick="abMode('elev')">Elevation</button>
       </span></div>
     ${rows.join("")}
+    ${S.pt && S.pt.z != null && S.rim == null ? `<button type="button" class="chip pick" style="margin-top:6px" onclick="useShotRim()">⬇ Use shot Z ${f2(S.pt.z)} (point ${esc(S.pt.p)}) as rim</button>` : ""}
     <div class="derived" style="margin-top:6px">${S.mode === "depth" ? "Tape/rod from rim: decimal feet (12.11) or feet-inches (12'1 1/4\"). Enter ↵ = next." : "Inverts as elevations (same datum as the rim). Enter ↵ = next."}
       ${linkedRecord() ? " Design (XML) is shown for reference — as-built can differ." : ""}</div>
   </div>`;
@@ -1519,7 +1532,7 @@ function openSheet() {
   renderTable();
   renderRestore();
   renderReportCard();
-  renderRecStatus();
+  renderRecStatus(); renderPtsStatus();
   $("sheet").classList.add("open");
   $("sheet").scrollTop = 0;
 }
@@ -3259,6 +3272,15 @@ function autoLink() {
   if (m.length === 1) S.rec = { name: m[0].name, file: m[0].file, how: "number" };
   else if (cur && S.rec.how === "number") S.rec = null;
 }
+$("ptsInput").addEventListener("change", async e => {
+  const f = e.target.files && e.target.files[0]; e.target.value = ""; if (!f) return;
+  try {
+    const r = await loadPointsFile(f);
+    renderPtsStatus();
+    toast(`Loaded ${r.n} points${r.dup.length ? ` · ${r.dup.length} duplicate number(s) skipped` : ""}${r.bad.length ? ` · ${r.bad.length} line(s) not read` : ""}`);
+    if (r.inCounty < r.n) alert(`${r.n - r.inCounty} of ${r.n} points do not land in Ramsey County.\n\nExpected P,N,E,Z,D in Ramsey County US survey feet.`);
+  } catch (err) { alert(err.message); }
+});
 $("xmlInput").addEventListener("change", async e => {
   const files = [...e.target.files]; e.target.value = "";
   if (!files.length) return;
@@ -3331,18 +3353,22 @@ function mPerPx(lat) { return 156543.03392 * Math.cos(lat * Math.PI / 180) / Mat
 const netColor = n => /STR|STM|STORM/i.test(n || "") ? "#2fd5ff" : /SAN|SEW/i.test(n || "") ? "#34c759" : /WAT/i.test(n || "") ? "#64a0ff" : "#ffd60a";
 
 async function openMap() {
-  if (!GIS) { toast("Load the design XML first (☰ Data → Design reference)"); return; }
-  MAPV.open = true;
+  const havePts = PTS && PTS.points.length;
+  if (!GIS && !havePts) { toast("Load the design XML or field points first (☰ Data)"); return; }
+  MAPV.open = true; MAPV.connect = null; MAPV.lsel = null; MAPV.psel = S.pt ? S.pt.p : null;
+  await mapRefreshPts();
   $("mapOverlay").classList.add("open");
   try { const all = await sesAll(); MAPV.done = new Set(all.filter(s => s.rec && Object.keys(s.photos || {}).length).map(s => s.rec.name)); } catch (e) { MAPV.done = new Set(); }
   const cur = linkedRecord();
-  const real = GIS.structs.filter(s => !s.dummy);
-  if (cur) { MAPV.lat = cur.lat; MAPV.lon = cur.lon; MAPV.z = 19; MAPV.sel = cur.name; }
+  const real = GIS ? GIS.structs.filter(s => !s.dummy) : [];
+  const curPt = S.pt && ptByNo(S.pt.p);
+  if (curPt) { MAPV.lat = curPt.lat; MAPV.lon = curPt.lon; MAPV.z = 19.5; MAPV.sel = null; }
+  else if (cur) { MAPV.lat = cur.lat; MAPV.lon = cur.lon; MAPV.z = 19; MAPV.sel = cur.name; }
   else if (gpsCache && nearestRecords(gpsCache.lat, gpsCache.lon, 1).some(x => x.d < 2000)) { MAPV.lat = gpsCache.lat; MAPV.lon = gpsCache.lon; MAPV.z = 19; MAPV.sel = null; }
-  else mapFit(real);
+  else mapFit(real.length ? real.concat(havePts ? PTS.points : []) : PTS.points);
   requestAnimationFrame(() => { mapLayout(); mapDraw(); mapPanel(); });
 }
-function closeMap() { MAPV.open = false; $("mapOverlay").classList.remove("open"); }
+function closeMap() { MAPV.open = false; MAPV.connect = null; $("mapOverlay").classList.remove("open"); if (S.started) updateUI(); }
 function mapFit(list) {
   if (!list.length) return;
   const la = list.map(s => s.lat), lo = list.map(s => s.lon);
@@ -3377,7 +3403,7 @@ function getTile(z, x, y) {
   return t;
 }
 function mapDraw() {
-  if (!MAPV.open || !GIS) return;
+  if (!MAPV.open) return;
   const c = mc(), ctx = c.getContext("2d"), dpr = window.devicePixelRatio || 1, { w, h } = mapSize();
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   ctx.fillStyle = "#0b1f45"; ctx.fillRect(0, 0, w, h);
@@ -3395,11 +3421,11 @@ function mapDraw() {
     ctx.restore();
     ctx.fillStyle = "rgba(7,29,73,0.35)"; ctx.fillRect(0, 0, w, h);    // dim so the sewer layer stands out
   }
-  const real = GIS.structs.filter(s => !s.dummy);
-  const byName = new Map(GIS.structs.map(s => [s.name, s]));
+  const real = GIS ? GIS.structs.filter(s => !s.dummy) : [];
+  const byName = new Map(GIS ? GIS.structs.map(s => [s.name, s]) : []);
   // pipes
   ctx.lineCap = "round";
-  for (const p of GIS.pipes) {
+  for (const p of GIS ? GIS.pipes : []) {
     const a = byName.get(p.start), b = byName.get(p.end);
     if (!a || !b) continue;
     const A = toPx(a.lat, a.lon), B = toPx(b.lat, b.lon);
@@ -3455,6 +3481,8 @@ function mapDraw() {
       ctx.strokeText(lbl, P[0] + r + 4, P[1]); ctx.fillText(lbl, P[0] + r + 4, P[1]);
     }
   }
+  // field points + connections (on top)
+  drawPointsLayer(ctx, w, h);
   // scale bar
   const mpp = mPerPx(MAPV.lat), ftpp = mpp / FT_US, nice = [5, 10, 20, 25, 50, 100, 200, 250, 500, 1000, 2000];
   const ft = nice.find(v => v / ftpp > 60) || 2000, len = ft / ftpp;
@@ -3466,10 +3494,14 @@ function mapDraw() {
 }
 function mapPanel() {
   const box = $("mapPanel");
-  const st = MAPV.sel && GIS.structs.find(s => s.name === MAPV.sel);
+  const ph = PTS ? pointsPanelHTML() : "";
+  if (ph) { box.innerHTML = ph; return; }
+  const st = MAPV.sel && GIS && GIS.structs.find(s => s.name === MAPV.sel);
   if (!st) {
     box.innerHTML = `<div class="m-help"><b>Tap a structure</b> to select it. Pinch to zoom, drag to move. ✓ = already captured.
-      ${gpsCache ? ` GPS ±${Math.round((gpsCache.acc || 0) / FT_US)} ft.` : " No GPS yet."}</div>`;
+      ${PTS && PTS.points.length ? " <b style=\"color:#ff9f0a\">Orange</b> = your field points; tap a line to flip or remove it." : ""}
+      ${gpsCache ? ` GPS ±${Math.round((gpsCache.acc || 0) / FT_US)} ft.` : " No GPS yet."}</div>
+      ${PTS && PTS.points.length ? `<div class="btn-row" style="margin-top:8px"><button class="big-btn blue" style="padding:11px 0" onclick="mapConnect(true)">🔗 Connect structures</button></div>` : ""}`;
     return;
   }
   const recs = recordPipesFor(st);
@@ -3543,23 +3575,285 @@ async function mapStart() {
     if (!MAPV.pointers.has(e.pointerId)) return;
     const p = pos(e); MAPV.pointers.delete(e.pointerId);
     if (MAPV.mode === "tap") {
-      const now = Date.now();
-      // nearest structure within 28 px of the tap
-      let best = null, bd = 28;
-      for (const s of GIS.structs) { if (s.dummy) continue; const P = toPx(s.lat, s.lon), d = Math.hypot(P[0] - p[0], P[1] - p[1]); if (d < bd) { bd = d; best = s; } }
-      if (best) { MAPV.sel = best.name; if (navigator.vibrate) navigator.vibrate(15); }
-      else if (now - lastTap < 300) {            // double tap on empty map = zoom in there
-        const ll = fromPx(p[0], p[1]); MAPV.z = Math.min(22, MAPV.z + 1); MAPV.lat = ll.lat; MAPV.lon = ll.lon;
-      } else MAPV.sel = null;
-      lastTap = now; mapDraw(); mapPanel();
+      const now = Date.now(), prevTap = lastTap; lastTap = now;
+      pointsTap(p).then(used => {
+        if (used) { mapDraw(); mapPanel(); return; }
+        // nearest design structure within 28 px of the tap
+        let best = null, bd = 28;
+        for (const s of GIS ? GIS.structs : []) { if (s.dummy) continue; const P = toPx(s.lat, s.lon), d = Math.hypot(P[0] - p[0], P[1] - p[1]); if (d < bd) { bd = d; best = s; } }
+        if (best) { MAPV.sel = best.name; MAPV.psel = null; MAPV.lsel = null; if (navigator.vibrate) navigator.vibrate(15); }
+        else if (now - prevTap < 300) {            // double tap on empty map = zoom in there
+          const ll = fromPx(p[0], p[1]); MAPV.z = Math.min(22, MAPV.z + 1); MAPV.lat = ll.lat; MAPV.lon = ll.lon;
+        } else { MAPV.sel = null; MAPV.psel = null; MAPV.lsel = null; }
+        mapDraw(); mapPanel();
+      }).catch(err => { console.warn(err); toast("⚠ " + err.message); });
     }
     if (MAPV.pointers.size === 0) MAPV.mode = null;
     else if (MAPV.mode === "pinch") { MAPV.mode = "pan"; MAPV.last = [...MAPV.pointers.values()][0]; }
   };
   c.addEventListener("pointerup", end); c.addEventListener("pointercancel", end);
   new ResizeObserver(() => { if (MAPV.open) { mapLayout(); mapDraw(); } }).observe($("mapStage"));
-  setInterval(() => { if (MAPV.open) { mapDraw(); if (!MAPV.sel) mapPanel(); } }, 2000);   // follow GPS
+  setInterval(() => { if (MAPV.open) { mapDraw(); if (!MAPV.sel && !MAPV.psel && !MAPV.lsel && !MAPV.connect) mapPanel(); } }, 2000);   // follow GPS
 })();
+
+/* ═══════════════ FIELD POINTS — topo of existing structures ═══════════════
+   For structures with no number yet: shoot the rims / CB gutters, export the
+   points (P,N,E,Z,D comma-delimited, Ramsey County US ft), load them here.
+   Each point becomes a structure named by its point number. On the map you
+   connect points to show which structures are piped together: every
+   connection adds a pipe at both ends (bearing from the coordinates, FROM /
+   TO = the other point) and its flow can be flipped. Inverts are then logged
+   at each structure as usual.                                              */
+let PTS = null;   // { file, loaded, points:[{p,n,e,z,d,lat,lon}], links:[{id,a,b}] }  flow a → b
+const ptsDB = {
+  put: v => idb("readwrite", st => st.put(v, "points"), "gis"),
+  get: () => idb("readonly", st => st.get("points"), "gis"),
+  del: () => idb("readwrite", st => st.delete("points"), "gis")
+};
+const ptsSave = () => ptsDB.put(PTS).catch(e => console.warn("points save:", e));
+function parsePointsText(txt) {
+  const out = [], bad = [];
+  txt.split(/\r?\n/).forEach((line, k) => {
+    const raw = line.trim(); if (!raw || raw.startsWith("#")) return;
+    const f = raw.split(/\s*,\s*|\t/).map(x => x.replace(/^"|"$/g, "").trim());
+    if (f.length < 3) { bad.push(k + 1); return; }
+    const n = Number(f[1]), e = Number(f[2]), z = f[3] !== undefined && f[3] !== "" ? Number(f[3]) : null;
+    if (!Number.isFinite(n) || !Number.isFinite(e)) { if (out.length || k > 0) bad.push(k + 1); return; }   // first-line header is fine
+    out.push({ p: f[0], n, e, z: Number.isFinite(z) ? z : null, d: f.slice(4).join(", ") });
+  });
+  return { pts: out, bad };
+}
+async function loadPointsFile(file) {
+  const { pts, bad } = parsePointsText(await file.text());
+  if (!pts.length) throw new Error("No points found. Expected comma-delimited P,N,E,Z,D lines.");
+  // P,N,E,Z,D — check it lands in Ramsey County; if only the swapped order does, use that and say so
+  const okNE = pts.filter(q => inRamsey(RAMSEY.toLL(q.e, q.n))).length, okEN = pts.filter(q => inRamsey(RAMSEY.toLL(q.n, q.e))).length;
+  const swapped = okEN > okNE;
+  if (swapped) pts.forEach(q => { [q.n, q.e] = [q.e, q.n]; });
+  pts.forEach(q => { const ll = RAMSEY.toLL(q.e, q.n); q.lat = ll.lat; q.lon = ll.lon; });
+  const keep = PTS && PTS.links ? PTS.links : [];
+  const seen = new Set(), dup = [];
+  const points = pts.filter(q => { if (seen.has(q.p)) { dup.push(q.p); return false; } seen.add(q.p); return true; });
+  PTS = { file: file.name, loaded: new Date().toISOString(), points, links: keep.filter(l => seen.has(l.a) && seen.has(l.b)), swapped, inCounty: Math.max(okNE, okEN) };
+  await ptsSave();
+  return { n: points.length, bad, dup, swapped, inCounty: PTS.inCounty };
+}
+const ptByNo = p => PTS && PTS.points.find(q => q.p === p);
+function renderPtsStatus() {
+  const box = $("ptsStatus"); if (!box) return;
+  if (!PTS || !PTS.points.length) { box.innerHTML = "No field points loaded."; return; }
+  const out = PTS.points.length - PTS.inCounty;
+  box.innerHTML = `<b>${esc(PTS.file)}</b> · ${PTS.points.length} point${PTS.points.length === 1 ? "" : "s"} · ${PTS.links.length} connection${PTS.links.length === 1 ? "" : "s"}
+    ${PTS.swapped ? `<br><span class="warnmsg">⚠ Columns looked like P,E,N — read as E,N so the points land in Ramsey County.</span>` : ""}
+    ${out > 0 ? `<br><span class="warnmsg">⚠ ${out} point${out === 1 ? "" : "s"} outside Ramsey County — check the coordinate system.</span>` : ""}`;
+}
+async function clearPoints() {
+  if (!PTS) return;
+  if (!confirm(`Remove the ${PTS.points.length} field points and ${PTS.links.length} connections from the map?\n\nStructures you already started stay saved, with their pipes.`)) return;
+  PTS = null; await ptsDB.del().catch(() => {}); renderPtsStatus(); toast("Field points removed");
+}
+
+/* ---- point ⇄ structure (session) ---- */
+async function sessionForPoint(p, create) {
+  if (S.pt && S.pt.p === p) return S;
+  const all = await sesAll().catch(() => []);
+  let s = all.find(x => x.pt && x.pt.p === p);
+  if (!s && create) {
+    const q = ptByNo(p);
+    s = newSession(); s.struct = p; s.started = true; s.pipes = [];
+    s.pt = { p, n: q.n, e: q.e, z: q.z, d: q.d, name: p };
+  }
+  return s || null;
+}
+async function putSession(s) {
+  if (s === S) { save(); await saveSessionNow(); return; }
+  s.updated = Date.now(); await sesPut(s.id, JSON.parse(JSON.stringify(s)));
+}
+const structName = s => (s && s.struct) || "";
+/* write / refresh the pipe this link puts at one end */
+function applyLinkPipe(s, link, end, otherName) {
+  const a = ptByNo(link.a), b = ptByNo(link.b); if (!a || !b) return;
+  const me = end === "a" ? a : b, them = end === "a" ? b : a;
+  let p = s.pipes.find(x => x.link === link.id);
+  if (!p) {
+    p = s.pipes.find(x => !x.link && x.dir == null && !x.size && !x.mat && x.src == null && !x.otherEnd);
+    if (!p) { p = newPipe(); s.pipes.push(p); }
+    p.link = link.id;
+  }
+  p.dir = Math.round(trueBearing(me, them) * 10) / 10; p.dirSrc = "points";
+  p.flow = end === "a" ? "OUT" : "IN";
+  p.otherEnd = otherName;
+}
+async function syncLink(link) {
+  const sa = await sessionForPoint(link.a, true), sb = await sessionForPoint(link.b, true);
+  applyLinkPipe(sa, link, "a", structName(sb)); applyLinkPipe(sb, link, "b", structName(sa));
+  await putSession(sa); await putSession(sb);
+  if (sa === S || sb === S) { shots = buildShots(); if (!MAPV.open) updateUI(); }
+}
+/* names can change (renamed when the city numbers them): refresh FROM / TO everywhere */
+async function resyncAllLinks() {
+  if (!PTS || !PTS.links.length) return;
+  for (const l of PTS.links) await syncLink(l);
+}
+async function addLink(a, b) {
+  if (a === b) return;
+  if (PTS.links.some(l => (l.a === a && l.b === b) || (l.a === b && l.b === a))) { toast(`${a} and ${b} are already connected`); return; }
+  const link = { id: "L" + Date.now().toString(36) + Math.random().toString(36).slice(2, 5), a, b };
+  PTS.links.push(link); await ptsSave(); await syncLink(link);
+  toast(`Connected ${a} → ${b} (flow ${a} to ${b})`);
+}
+async function flipLink(id) {
+  const l = PTS.links.find(x => x.id === id); if (!l) return;
+  [l.a, l.b] = [l.b, l.a]; await ptsSave(); await syncLink(l);
+  toast(`Flow now ${l.a} → ${l.b}`); mapDraw(); mapPanel();
+}
+async function deleteLink(id) {
+  const l = PTS.links.find(x => x.id === id); if (!l) return;
+  if (!confirm(`Remove the connection ${l.a} – ${l.b}?\n\nThe pipe it added is removed at both structures (with any invert typed on it).`)) return;
+  PTS.links = PTS.links.filter(x => x.id !== id); await ptsSave();
+  for (const p of [l.a, l.b]) {
+    const s = await sessionForPoint(p, false); if (!s) continue;
+    s.pipes = s.pipes.filter(x => x.link !== id); if (!s.pipes.length) s.pipes.push(newPipe());
+    await putSession(s);
+    if (s === S) { shots = buildShots(); }
+  }
+  MAPV.lsel = null; mapDraw(); mapPanel(); toast("Connection removed");
+}
+async function openPointStructure(p) {
+  if (S.started) readSheet();
+  await saveSessionNow();
+  if (S.pt && S.pt.p === p) { closeMap(); $("sheet").classList.remove("open"); return; }
+  let s = await sessionForPoint(p, false);
+  if (!s) { s = await sessionForPoint(p, true); if (!s.pipes.length) s.pipes = [newPipe(), newPipe()]; await putSession(s); }
+  S = s; shots = buildShots(); S.started = true; save();
+  await rebuildThumbs();
+  closeMap(); $("sheet").classList.remove("open");
+  S.index = shots.findIndex(x => x.main); updateUI(true);
+  const n = S.pipes.filter(x => x.link).length;
+  toast(`${safeStruct()} · ${n} connected pipe${n === 1 ? "" : "s"} — log the inverts`);
+}
+function useShotRim() { if (S.pt && S.pt.z != null) { S.rim = S.pt.z; save(); refreshCards(); } }
+/* keep S.pt.name in step with a renamed structure, and the FROM/TO at the other ends */
+let _ptRenameT = null;
+function ptRenameCheck() {
+  if (!S.pt || !S.struct || S.pt.name === S.struct) return;
+  S.pt.name = S.struct; save();
+  clearTimeout(_ptRenameT); _ptRenameT = setTimeout(() => resyncAllLinks().catch(console.warn), 400);
+}
+
+/* ---- map: points, connections, connect mode ---- */
+function drawPointsLayer(ctx, w, h) {
+  if (!PTS || !PTS.points.length) return;
+  const by = new Map(PTS.points.map(q => [q.p, q]));
+  ctx.lineCap = "round";
+  for (const l of PTS.links) {
+    const a = by.get(l.a), b = by.get(l.b); if (!a || !b) continue;
+    const A = toPx(a.lat, a.lon), B = toPx(b.lat, b.lon), sel = MAPV.lsel === l.id;
+    ctx.strokeStyle = "rgba(0,0,0,0.6)"; ctx.lineWidth = sel ? 9 : 7; ctx.beginPath(); ctx.moveTo(A[0], A[1]); ctx.lineTo(B[0], B[1]); ctx.stroke();
+    ctx.strokeStyle = sel ? "#F1B434" : "#ff9f0a"; ctx.lineWidth = sel ? 5 : 3.5; ctx.stroke();
+    // flow arrows (one per ~120 px)
+    const L = Math.hypot(B[0] - A[0], B[1] - A[1]), an = Math.atan2(B[1] - A[1], B[0] - A[0]), n = Math.max(1, Math.floor(L / 120));
+    for (let k = 1; k <= n; k++) {
+      const t = k / (n + 1), x = A[0] + (B[0] - A[0]) * t, y = A[1] + (B[1] - A[1]) * t;
+      ctx.save(); ctx.translate(x, y); ctx.rotate(an); ctx.fillStyle = "white"; ctx.strokeStyle = "rgba(0,0,0,0.7)"; ctx.lineWidth = 1.5;
+      ctx.beginPath(); ctx.moveTo(9, 0); ctx.lineTo(-6, -7); ctx.lineTo(-6, 7); ctx.closePath(); ctx.fill(); ctx.stroke(); ctx.restore();
+    }
+  }
+  if (MAPV.connect && MAPV.connect.from && MAPV.hover) {
+    const a = by.get(MAPV.connect.from); if (a) { const A = toPx(a.lat, a.lon); ctx.setLineDash([6, 6]); ctx.strokeStyle = "#F1B434"; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(A[0], A[1]); ctx.lineTo(MAPV.hover[0], MAPV.hover[1]); ctx.stroke(); ctx.setLineDash([]); }
+  }
+  const labels = MAPV.z >= 18.5 || PTS.points.length <= 40;
+  for (const q of PTS.points) {
+    const P = toPx(q.lat, q.lon);
+    if (P[0] < -30 || P[0] > w + 30 || P[1] < -30 || P[1] > h + 30) continue;
+    const sel = MAPV.psel === q.p, from = MAPV.connect && MAPV.connect.from === q.p, done = MAPV.ptDone && MAPV.ptDone.has(q.p);
+    const cb = /\bCB\b|catch|inlet|gutter/i.test(q.d), r = sel || from ? 11 : MAPV.z >= 19 ? 8 : 6;
+    ctx.lineWidth = sel || from ? 4 : 2.5; ctx.strokeStyle = from ? "#F1B434" : sel ? "#F1B434" : "white"; ctx.fillStyle = "#ff9f0a";
+    ctx.beginPath(); if (cb) ctx.rect(P[0] - r, P[1] - r, 2 * r, 2 * r); else ctx.arc(P[0], P[1], r, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    if (done) { ctx.fillStyle = "#071D49"; ctx.font = `900 ${r + 3}px -apple-system,sans-serif`; ctx.textAlign = "center"; ctx.textBaseline = "middle"; ctx.fillText("✓", P[0], P[1] + 1); }
+    if (labels || sel || from) {
+      const s = MAPV.ptNames && MAPV.ptNames.get(q.p), lbl = s && s !== q.p ? `${s} (pt ${q.p})` : q.p;
+      ctx.font = `${sel ? 800 : 700} ${sel ? 15 : 12}px -apple-system,sans-serif`; ctx.textAlign = "left"; ctx.textBaseline = "middle";
+      ctx.strokeStyle = "rgba(0,0,0,0.75)"; ctx.lineWidth = 3.5; ctx.fillStyle = sel || from ? "#F1B434" : "#ffd29a";
+      ctx.strokeText(lbl, P[0] + r + 4, P[1]); ctx.fillText(lbl, P[0] + r + 4, P[1]);
+      if (q.d && MAPV.z >= 20) { ctx.font = "600 11px -apple-system,sans-serif"; ctx.strokeText(q.d, P[0] + r + 4, P[1] + 14); ctx.fillText(q.d, P[0] + r + 4, P[1] + 14); }
+    }
+  }
+}
+function hitPoint(p) {
+  if (!PTS) return null;
+  let best = null, bd = 28;
+  for (const q of PTS.points) { const P = toPx(q.lat, q.lon), d = Math.hypot(P[0] - p[0], P[1] - p[1]); if (d < bd) { bd = d; best = q; } }
+  return best;
+}
+function hitLink(p) {
+  if (!PTS) return null;
+  let best = null, bd = 16;
+  for (const l of PTS.links) {
+    const a = ptByNo(l.a), b = ptByNo(l.b); if (!a || !b) continue;
+    const A = toPx(a.lat, a.lon), B = toPx(b.lat, b.lon), dx = B[0] - A[0], dy = B[1] - A[1], L2 = dx * dx + dy * dy || 1;
+    const t = Math.max(0, Math.min(1, ((p[0] - A[0]) * dx + (p[1] - A[1]) * dy) / L2));
+    const d = Math.hypot(A[0] + t * dx - p[0], A[1] + t * dy - p[1]);
+    if (d < bd) { bd = d; best = l; }
+  }
+  return best;
+}
+/* returns true when the tap was used by the points layer */
+async function pointsTap(p) {
+  const q = hitPoint(p);
+  if (MAPV.connect) {
+    if (!q) return true;
+    if (!MAPV.connect.from) { MAPV.connect.from = q.p; }
+    else if (MAPV.connect.from !== q.p) { await addLink(MAPV.connect.from, q.p); MAPV.connect.from = q.p; await mapRefreshPts(); }   // keep going along the run
+    if (navigator.vibrate) navigator.vibrate(15);
+    mapDraw(); mapPanel(); return true;
+  }
+  if (q) { MAPV.psel = q.p; MAPV.lsel = null; MAPV.sel = null; if (navigator.vibrate) navigator.vibrate(15); return true; }
+  const l = hitLink(p);
+  if (l) { MAPV.lsel = l.id; MAPV.psel = null; MAPV.sel = null; return true; }
+  return false;
+}
+function mapConnect(on, from) { MAPV.connect = on ? { from: from || null } : null; MAPV.hover = null; mapDraw(); mapPanel(); }
+async function mapRefreshPts() {
+  try {
+    const all = await sesAll();
+    MAPV.ptDone = new Set(all.filter(s => s.pt && (s.rim != null || s.pipes.some(p => p.src != null) || Object.keys(s.photos || {}).length)).map(s => s.pt.p));
+    MAPV.ptNames = new Map(all.filter(s => s.pt).map(s => [s.pt.p, s.struct]));
+    if (S.pt) MAPV.ptNames.set(S.pt.p, S.struct);
+  } catch (e) { MAPV.ptDone = new Set(); MAPV.ptNames = new Map(); }
+}
+function pointsPanelHTML() {
+  if (MAPV.connect) {
+    const f = MAPV.connect.from;
+    return `<div class="m-help"><b>🔗 Connect</b> — ${f ? `from <b style="color:var(--gold)">${esc(f)}</b>: tap the structure the pipe runs <b>to</b> (flow ${esc(f)} → next). Keep tapping to follow the run.` : "tap the <b>upstream</b> structure first."}</div>
+      <div class="btn-row" style="margin-top:8px">${f ? `<button class="big-btn" style="padding:11px 0;background:rgba(255,255,255,0.12);color:white" onclick="mapConnect(true)">Start a new run</button>` : ""}
+      <button class="big-btn gold" style="padding:11px 0" onclick="mapConnect(false)">✓ Done connecting</button></div>`;
+  }
+  if (MAPV.lsel) {
+    const l = PTS.links.find(x => x.id === MAPV.lsel); if (!l) return "";
+    const a = ptByNo(l.a), b = ptByNo(l.b), d = Math.hypot(a.e - b.e, a.n - b.n), na = (MAPV.ptNames && MAPV.ptNames.get(l.a)) || l.a, nb = (MAPV.ptNames && MAPV.ptNames.get(l.b)) || l.b;
+    return `<div style="display:flex;align-items:baseline;gap:8px"><b style="font-size:19px;color:var(--gold)">${esc(na)} → ${esc(nb)}</b>
+        <span class="derived">${Math.round(d)} ft · ${fmtBearing(trueBearing(a, b))}${a.z != null && b.z != null ? ` · shots ${f2(a.z)} → ${f2(b.z)}` : ""}</span></div>
+      <div class="derived" style="margin:4px 0 8px">Flow ${esc(na)} to ${esc(nb)}: ${esc(na)} has a pipe <b>TO ${esc(nb)}</b> (out), ${esc(nb)} has a pipe <b>FROM ${esc(na)}</b> (in).</div>
+      <div class="btn-row"><button class="big-btn gold" style="padding:12px 0" onclick="flipLink('${l.id}')">⇄ Flip flow</button>
+        <button class="big-btn red" style="padding:12px 0;flex:0 0 34%" onclick="deleteLink('${l.id}')">✕ Remove</button></div>`;
+  }
+  if (MAPV.psel) {
+    const q = ptByNo(MAPV.psel); if (!q) return "";
+    const nm = (MAPV.ptNames && MAPV.ptNames.get(q.p)) || q.p;
+    const links = PTS.links.filter(l => l.a === q.p || l.b === q.p);
+    let dist = "";
+    if (gpsCache) { const me = RAMSEY.toNE(gpsCache.lat, gpsCache.lon), d = Math.hypot(me.e - q.e, me.n - q.n); dist = ` · ${d < 1000 ? Math.round(d) + " ft" : (d / 5280).toFixed(1) + " mi"} from you`; }
+    return `<div style="display:flex;align-items:baseline;gap:8px"><b style="font-size:20px;color:var(--gold)">${esc(nm)}</b>
+        <span class="derived">point ${esc(q.p)}${q.d ? " · " + esc(q.d) : ""}${q.z != null ? " · Z " + f2(q.z) : ""}${dist}</span></div>
+      <div class="derived" style="margin:4px 0 8px">${links.length ? links.map(l => { const o = l.a === q.p ? l.b : l.a, on = (MAPV.ptNames && MAPV.ptNames.get(o)) || o;
+          return `${l.a === q.p ? "TO" : "FROM"} ${esc(on)} <a href="#" onclick="flipLink('${l.id}');return false" style="color:var(--gold)">⇄ flip</a>`; }).join(" · ") : "No connections yet."}
+        ${MAPV.ptDone && MAPV.ptDone.has(q.p) ? '<br><span class="cam-dot">✓ data logged</span>' : ""}</div>
+      <div class="btn-row"><button class="big-btn gold" style="padding:12px 0" onclick="openPointStructure('${esc(q.p)}')">▶ Log inverts at ${esc(nm)}</button>
+        <button class="big-btn blue" style="padding:12px 0;flex:0 0 38%" onclick="mapConnect(true,'${esc(q.p)}')">🔗 Connect</button></div>`;
+  }
+  return "";
+}
 
 /* ═══════════════ PIPE FINDING (optional, best-effort) ═══════════════ */
 /* Pipe opening detector — dark, roughly elliptical blobs that are darker
@@ -4778,6 +5072,7 @@ function requestCompassPermission() {
   }
   await migrateOldPhotos().catch(err => console.warn("migrate:", err));
   try { GIS = (await gisDB.get()) || null; } catch (e) { GIS = null; }
+  try { PTS = (await ptsDB.get()) || null; } catch (e) { PTS = null; }
   PROJ = GIS && GIS.proj ? makeMnDOTLCC(GIS.proj) : RAMSEY;
   shots = buildShots();
   await rebuildThumbs();
