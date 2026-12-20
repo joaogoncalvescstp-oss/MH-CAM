@@ -374,6 +374,12 @@ input[type=file] { display: none; }
 .big-btn:active { opacity: 0.8; }
 .big-btn.gold { background: var(--gold); color: var(--big-rivers-blue); }
 .big-btn.blue { background: var(--sky-blue-web); color: white; }
+.chips { display:flex; flex-wrap:wrap; gap:6px; }
+.chip { min-width:46px; height:38px; padding:0 10px; border-radius:19px; border:1px solid rgba(255,255,255,0.28); background:rgba(255,255,255,0.08); color:#fff; font:600 15px/1 -apple-system,"Segoe UI",Roboto,sans-serif; cursor:pointer; }
+.chip.on { background:#F1B434; border-color:#F1B434; color:#071D49; }
+.chip.ghost { background:transparent; color:rgba(255,255,255,0.75); border-style:dashed; }
+.chip.pick { background:rgba(78,149,217,0.25); border-color:#4E95D9; }
+.chip:active { transform:scale(0.96); }
 .rep-row { display:flex; align-items:center; gap:10px; padding:8px 2px; border-bottom:1px solid rgba(255,255,255,0.08); flex-wrap:wrap; }
 .rep-row input { width:22px; height:22px; flex:none; accent-color: var(--gold); }
 .rep-row .derived { flex-basis:100%; margin-left:32px; margin-top:-4px; }
@@ -673,6 +679,7 @@ input[type=file] { display: none; }
       </div>
       <div class="derived" id="repCount" style="margin-bottom:4px"></div>
       <div id="repList" style="max-height:340px;overflow:auto"><div class="derived">Loading…</div></div>
+      <label class="rep-row" style="border:none;margin-top:8px"><input type="checkbox" id="repNoRating"> <span>Leave out the photo size rating (estimate &amp; confidence %) — Excel and photo slides show only the size you set</span></label>
       <button class="big-btn gold" style="margin-top:12px" id="repGo" onclick="buildReport()">📊 Excel data report (.xlsx)</button>
       <label class="rep-row" style="border:none"><input type="checkbox" id="repPhotos"> <span>Also put the photos in the Excel (bigger file)</span></label>
       <div class="field" style="margin-top:10px"><label for="repQual">Photo slides — photo quality (lines &amp; text stay sharp vector at any setting)</label>
@@ -760,8 +767,8 @@ const DECLINATION = -5.35;
 /* ── VERSION BADGE ─────────────────────────────────────────────────────────
    Bump APP_VERSION on every push. Each version shows its own sci-fi emoji,
    so a glance at the top-right corner tells you the new build is live.     */
-const APP_VERSION = "3.5";
-const APP_BUILD   = "2026-12-19 16:50";
+const APP_VERSION = "3.6";
+const APP_BUILD   = "2026-12-20 14:20";
 const VERSION_EMOJI = ["🚀","🛸","👽","🤖","🪐","👾","🛰️","☄️","🌌","🔭","🧑‍🚀","🌠"];
 function versionEmoji() {
   const [maj, min] = APP_VERSION.split(".").map(Number);
@@ -1048,6 +1055,31 @@ function matOptions(cur) {
   MATERIALS.forEach(([v, l]) => { o += `<option value="${v}"${v === cur ? " selected" : ""}>${l}</option>`; });
   return o;
 }
+/* quick pick chips: one tap to set or change size / material */
+const QUICK_SIZES = [6, 8, 10, 12, 15, 18, 21, 24, 27, 30, 36, 42, 48, 54, 60];
+function sizeChipsHTML(cur) {
+  const list = QUICK_SIZES.map(String);
+  if (cur && !list.includes(String(cur))) list.push(String(cur));
+  return list.map(v => `<button type="button" class="chip${String(cur) === v ? " on" : ""}" data-v="${esc(v)}">${esc(v)}"</button>`).join("") +
+    `<button type="button" class="chip ghost" data-v="__other">Other…</button>` +
+    (cur ? `<button type="button" class="chip ghost" data-v="">✕ Clear</button>` : "");
+}
+function matChipsHTML(cur) {
+  return MATERIALS.map(([v, l]) => `<button type="button" class="chip${v === cur ? " on" : ""}" data-v="${v}" title="${esc(l)}">${esc(v === "UNK" ? "Unknown" : v === "BRICK" ? "Brick" : v === "STEEL" ? "Steel" : v)}</button>`).join("") +
+    (cur ? `<button type="button" class="chip ghost" data-v="">✕ Clear</button>` : "");
+}
+/* one-tap fills from the photo estimate and the design pipe */
+function quickPickHTML(i) {
+  const p = S.pipes[i], b = [];
+  const e = S.measure && estimatePipe(i);
+  if (e && String(p.size) !== String(e.nom)) b.push(`<button type="button" class="chip pick" data-act="photo">📐 Photo ${e.nom}"</button>`);
+  const c = linkedRecord() && checkPipe(i);
+  if (c && c.r.dia != null && (String(p.size) !== String(c.r.dia) || (c.r.mat && p.mat !== c.r.mat)))
+    b.push(`<button type="button" class="chip pick" data-act="design">📄 Design ${c.r.dia}"${c.r.mat ? " " + esc(c.r.mat) : ""}</button>`);
+  return b.length ? `<div class="chips" id="pQuick${i}" style="margin-bottom:6px">${b.join("")}</div>` : "";
+}
+function setPipeSize(i, v) { const p = S.pipes[i]; p.size = v; save(); refreshCards(); }
+function setPipeMat(i, v) { const p = S.pipes[i]; p.mat = v; save(); refreshCards(); }
 function invLabel() { return S.mode === "depth" ? "Invert — depth from rim (ft)" : "Invert — true elevation (ft)"; }
 
 function pipeCardHTML(i) {
@@ -1064,13 +1096,14 @@ function pipeCardHTML(i) {
             </div>
             <div class="derived" id="pDirTxt${i}">${p.dir != null ? `${card16(p.dir)} · ${Math.round(p.dir)}°` : "Point the top of the phone along the pipe, then tap Use compass"}</div>
           </div>
-          <div class="field">
-            <label for="pSize${i}">Size (in)</label>
-            <select id="pSize${i}">${sizeOptions(p.size)}</select>
+          <div class="field full">
+            <label>Size (in) <span class="derived" id="pSizeNow${i}">${p.size ? p.size + '"' : "not set"}</span></label>
+            ${quickPickHTML(i)}
+            <div class="chips" id="pSizeChips${i}">${sizeChipsHTML(p.size)}</div>
           </div>
-          <div class="field">
-            <label for="pMat${i}">Material</label>
-            <select id="pMat${i}">${matOptions(p.mat)}</select>
+          <div class="field full">
+            <label>Material <span class="derived" id="pMatNow${i}">${p.mat || "not set"}</span></label>
+            <div class="chips" id="pMatChips${i}">${matChipsHTML(p.mat)}</div>
           </div>
           ${(() => { const e = S.measure && estimatePipe(i); return e ? `<div class="field full"><div class="est-line">📐 Photo estimate ${e.inches.toFixed(1)}" → <b>${e.nom}"</b> <span class="conf ${confClass(e.conf)}">${e.conf}%</span></div></div>` : ""; })()}
           ${recordCheckHTML(i)}
@@ -1106,16 +1139,23 @@ function wirePipeCard(i) {
     save();
   });
   $(`pDir${i}`).addEventListener("change", () => { if (linkedRecord()) refreshCards(); });
-  $(`pSize${i}`).addEventListener("change", e => {
-    let v = e.target.value;
+  $(`pSizeChips${i}`).addEventListener("click", e => {
+    const b = e.target.closest(".chip"); if (!b) return;
+    let v = b.dataset.v;
     if (v === "__other") {
       const o = prompt("Pipe size in inches (e.g. 14 or 19x30 for elliptical)", p.size || "");
-      v = o == null ? p.size : o.trim().replace(/["\s]/g, "").replace(/[^0-9xX.]/g, "").toUpperCase();
-      e.target.innerHTML = sizeOptions(v);
+      if (o == null) return;
+      v = o.trim().replace(/["\s]/g, "").replace(/[^0-9xX.]/g, "").toUpperCase();
     }
-    p.size = v; save(); if (linkedRecord()) refreshCards();
+    setPipeSize(i, v);
   });
-  $(`pMat${i}`).addEventListener("change", e => { p.mat = e.target.value; save(); if (linkedRecord()) refreshCards(); });
+  $(`pMatChips${i}`).addEventListener("click", e => { const b = e.target.closest(".chip"); if (b) setPipeMat(i, b.dataset.v); });
+  const q = $(`pQuick${i}`);
+  if (q) q.addEventListener("click", e => {
+    const b = e.target.closest(".chip"); if (!b) return;
+    if (b.dataset.act === "photo") { const est = estimatePipe(i); if (est) setPipeSize(i, String(est.nom)); }
+    if (b.dataset.act === "design") { const c = checkPipe(i); if (c) { p.size = c.r.dia != null ? String(c.r.dia) : p.size; if (c.r.mat) p.mat = c.r.mat; save(); refreshCards(); } }
+  });
   $(`pFlow${i}`).addEventListener("change", e => { p.flow = e.target.value; save(); refreshCards(); });
   $(`pOther${i}`).addEventListener("input", e => { p.otherEnd = e.target.value.trim().toUpperCase(); save(); });
   $(`pNote${i}`).addEventListener("input", e => { p.note = e.target.value; save(); });
@@ -1736,6 +1776,7 @@ function buildRows() {
       st ? st.name : "", "", dRim, "", "", db && db.elev != null ? f2(db.elev) : "", db && db.depth != null ? f2(db.depth) : "",
       "", dOK ? dif(b.elev, db && db.elev) : "", dif(b.depth, db && db.depth), "", ""]);
   }
+  if (HIDE_RATING) { const k = rows[0].indexOf("Photo_Est_in"); if (k >= 0) rows.forEach(r => r.splice(k, 3)); }
   return rows;
 }
 function buildSummary() {
@@ -1881,6 +1922,7 @@ async function renderReportCard() {
   set("repCrew", r.crew || S.crew);
   set("repInst", r.inst);
   set("repWx", r.wx);
+  if ($("repNoRating")) $("repNoRating").checked = !!r.noRating;
   const all = (await sesAll().catch(() => [])).filter(s => s.struct);
   if (S.struct && !all.some(s => s.id === S.id)) all.push(S);
   all.sort((a, b) => natCmp(a.struct, b.struct));
@@ -2171,7 +2213,7 @@ async function reportBlock(sm, r0, images, opt) {
   xMerge(sm, top, 0, r - 1, 0, safeStruct(), XS.side);
   // notes + photo estimates
   const est = [];
-  S.pipes.forEach((p, i) => { const e = S.measure && estimatePipe(i); if (e) est.push(`P${i + 1} ${e.inches.toFixed(1)}" → ${e.nom}" (${e.conf}%)`); });
+  S.pipes.forEach((p, i) => { const e = !HIDE_RATING && S.measure && estimatePipe(i); if (e) est.push(`P${i + 1} ${e.inches.toFixed(1)}" → ${e.nom}" (${e.conf}%)`); });
   const noteTxt = [S.notes ? `Notes: ${S.notes}` : "", est.length ? `Photo size estimate: ${est.join("  ·  ")}` : ""].filter(Boolean).join("\n");
   if (noteTxt) {
     const lines = noteTxt.split("\n").reduce((k, l) => k + Math.max(1, Math.ceil(l.length / 110)), 0);
@@ -2213,7 +2255,8 @@ async function repSelection() {
   const meta = {
     job: $("repJob").value.trim(), title: $("repTitle").value.trim() || "As-Built Sewer Structure Report",
     by: $("repBy").value.trim(), lead: $("repLead").value.trim(), crew: $("repCrew").value.trim(),
-    inst: $("repInst").value.trim(), wx: $("repWx").value.trim()
+    inst: $("repInst").value.trim(), wx: $("repWx").value.trim(),
+    noRating: !!($("repNoRating") && $("repNoRating").checked)
   };
   repSavePrefs(meta);
   const all = await sesAll().catch(() => []);
@@ -2222,6 +2265,10 @@ async function repSelection() {
   return { list, meta };
 }
 async function buildReport() {
+  HIDE_RATING = !!($("repNoRating") && $("repNoRating").checked);
+  try { return await _buildReport(); } finally { HIDE_RATING = false; }
+}
+async function _buildReport() {
   if (typeof JSZip === "undefined") { alert("ZIP library did not load (no signal?). Try again with a connection."); return; }
   if (S.started) readSheet();
   await saveSessionNow();
@@ -2624,6 +2671,10 @@ function jpegPDF(pages, title) {
   return new Blob(parts, { type: "application/pdf" });
 }
 async function buildSlides() {
+  HIDE_RATING = !!($("repNoRating") && $("repNoRating").checked);
+  try { return await _buildSlides(); } finally { HIDE_RATING = false; }
+}
+async function _buildSlides() {
   if (S.started) readSheet();
   await saveSessionNow();
   const { list, meta } = await repSelection(); if (!list) return;
@@ -4320,10 +4371,12 @@ function drawMeasureLine(ctx, a, b, color, text, lw, font, toS, box, center) {
   }
   ctx.restore();
 }
+let HIDE_RATING = false;      // report option: leave out the photo size rating (estimate + confidence %)
 function lineText(t) {
   const m = S.measure;
   if (t === "ref") return `${Math.round(m.ref.inches * 10) / 10}" ref`;
   const e = estimatePipe(t), b = pipeBearing(t), d = b != null ? ` ${card8(b)}` : "";
+  if (HIDE_RATING) { const sz = S.pipes[t] && S.pipes[t].size; return `P${t + 1}${d}${sz ? " " + sz + '"' : ""}`; }
   return e ? `P${t + 1}${d} ${e.nom}" (${e.inches.toFixed(1)}) ${e.conf}%` : `P${t + 1}${d}`;
 }
 function mDraw() {
@@ -4500,7 +4553,7 @@ function pipeSummary(p, i) {
   if (p.flow) bits.push(p.flow);
   { const c = pipeConn(i); if (c.other) bits.push(c.txt); }
   if (p.depth != null || p.elev != null) bits.push(`Inv ${p.depth != null ? f2(p.depth) + "'" : "-"}${p.elev != null ? " / El " + f2(p.elev) : ""}`);
-  const e = S.measure && estimatePipe(i);
+  const e = !HIDE_RATING && S.measure && estimatePipe(i);
   if (e) bits.push(`[est ${e.inches.toFixed(1)}" → ${e.nom}" · ${e.conf}%]`);
   const c = linkedRecord() && checkPipe(i);
   if (c) bits.push(`design ${c.r.dia != null ? c.r.dia + '"' : "?"} ${c.r.mat || ""}${c.sizeOK === false || c.matOK === false ? " ≠" : c.sizeOK || c.matOK ? " ✓" : ""}`);
