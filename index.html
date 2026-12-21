@@ -374,6 +374,14 @@ input[type=file] { display: none; }
 .big-btn:active { opacity: 0.8; }
 .big-btn.gold { background: var(--gold); color: var(--big-rivers-blue); }
 .big-btn.blue { background: var(--sky-blue-web); color: white; }
+#startOverlay { position:fixed; inset:0; z-index:9000; background:rgba(4,14,38,0.82); backdrop-filter:blur(6px); -webkit-backdrop-filter:blur(6px); display:none; align-items:center; justify-content:center; padding:18px; }
+#startOverlay.open { display:flex; }
+#startOverlay .start-card { width:100%; max-width:440px; max-height:92vh; overflow:auto; background:linear-gradient(160deg,#0d2a63,#071D49); border:1px solid rgba(255,255,255,0.18); border-radius:22px; padding:20px; color:#fff; box-shadow:0 20px 60px rgba(0,0,0,0.5); }
+#startOverlay h2 { margin:0 0 4px; font-size:22px; color:#F1B434; }
+#startOverlay .sum { font-size:14px; line-height:1.5; opacity:0.9; margin:8px 0 14px; }
+#startOverlay .big-btn { margin-top:8px; }
+#startOverlay .rs-opt { display:flex; gap:10px; align-items:flex-start; padding:8px 2px; font-size:15px; }
+#startOverlay .rs-opt input { width:22px; height:22px; flex:none; accent-color:#ff6b6b; margin-top:1px; }
 .chips { display:flex; flex-wrap:wrap; gap:6px; }
 .chip { min-width:46px; height:38px; padding:0 10px; border-radius:19px; border:1px solid rgba(255,255,255,0.28); background:rgba(255,255,255,0.08); color:#fff; font:600 15px/1 -apple-system,"Segoe UI",Roboto,sans-serif; cursor:pointer; }
 .chip.on { background:#F1B434; border-color:#F1B434; color:#071D49; }
@@ -700,6 +708,7 @@ input[type=file] { display: none; }
 
     <div class="card" style="animation:none">
       <div class="card-title">Restore</div>
+      <button class="big-btn" style="margin-bottom:10px;padding:10px 0;background:rgba(255,255,255,0.08);color:#ff8a80;border:1px solid rgba(255,138,128,0.4)" onclick="showStartOverlay(true).then(()=>startChoice('reset'))">🧹 Reset app…</button>
       <input id="restoreFilter" class="mono" style="width:100%;margin-bottom:8px;padding:10px 12px;border-radius:10px;border:1px solid rgba(255,255,255,0.2);background:rgba(255,255,255,0.1);color:white;font-size:15px" placeholder="🔍 Find structure…" oninput="renderRestore()" autocomplete="off">
       <div id="restoreList" style="max-height:420px;overflow:auto"><div class="derived">Loading…</div></div>
       <button class="big-btn blue" style="margin-top:12px" onclick="restoreFromZip()">📦 Restore from ZIP</button>
@@ -759,6 +768,27 @@ input[type=file] { display: none; }
 <input type="file" id="uploadInput" accept="image/*,.jpg,.jpeg,.png,.heic,.heif,.webp" multiple>
 <input type="file" id="restoreInput" accept=".zip,application/zip">
 <input type="file" id="xmlInput" accept=".xml,text/xml,application/xml" multiple>
+<div id="startOverlay" role="dialog" aria-modal="true" aria-labelledby="startTitle">
+  <div class="start-card">
+    <div id="startMain">
+      <h2 id="startTitle">Welcome back</h2>
+      <div class="sum" id="startSum"></div>
+      <button class="big-btn gold" onclick="startChoice('continue')">▶ Continue where I left off</button>
+      <button class="big-btn blue" onclick="startChoice('new')">＋ New structure <span style="font-weight:500;opacity:0.8">(keep everything saved)</span></button>
+      <button class="big-btn" style="background:rgba(255,255,255,0.1);color:#ff8a80;border:1px solid rgba(255,138,128,0.5)" onclick="startChoice('reset')">🧹 Reset app…</button>
+    </div>
+    <div id="startReset" style="display:none">
+      <h2>Reset app</h2>
+      <div class="sum">Choose what to wipe from this phone. This can't be undone — export ZIPs / reports first if you still need them.</div>
+      <label class="rs-opt"><input type="checkbox" id="rsSes" checked><span><b>Structures &amp; photos</b> <span class="derived" id="rsSesN"></span></span></label>
+      <label class="rs-opt"><input type="checkbox" id="rsXml" checked><span><b>Design XML</b> <span class="derived" id="rsXmlN"></span></span></label>
+      <label class="rs-opt"><input type="checkbox" id="rsPts" checked><span><b>Field points &amp; connections</b> <span class="derived" id="rsPtsN"></span></span></label>
+      <label class="rs-opt"><input type="checkbox" id="rsPrefs"><span><b>Settings</b> <span class="derived">crew, report job/title, map &amp; measure choices</span></span></label>
+      <button class="big-btn red" onclick="doReset()">🧹 Wipe selected &amp; restart</button>
+      <button class="big-btn" style="background:rgba(255,255,255,0.12);color:white" onclick="startChoice('back')">← Back</button>
+    </div>
+  </div>
+</div>
 <input type="file" id="ptsInput" accept=".csv,.txt,text/csv,text/plain">
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
@@ -778,8 +808,8 @@ const DECLINATION = -5.35;
 /* ── VERSION BADGE ─────────────────────────────────────────────────────────
    Bump APP_VERSION on every push. Each version shows its own sci-fi emoji,
    so a glance at the top-right corner tells you the new build is live.     */
-const APP_VERSION = "3.7";
-const APP_BUILD   = "2026-12-20 17:10";
+const APP_VERSION = "3.8";
+const APP_BUILD   = "2026-12-20 20:25";
 const VERSION_EMOJI = ["🚀","🛸","👽","🤖","🪐","👾","🛰️","☄️","🌌","🔭","🧑‍🚀","🌠"];
 function versionEmoji() {
   const [maj, min] = APP_VERSION.split(".").map(Number);
@@ -5039,6 +5069,59 @@ function requestCompassPermission() {
   } else startCompass();
 }
 
+/* ═══════════════ START-UP: continue / new / reset ═══════════════ */
+async function startSummary() {
+  const all = await sesAll().catch(() => []);
+  const photos = all.reduce((k, x) => k + Object.keys(x.photos || {}).length, 0);
+  return { all, photos };
+}
+async function showStartOverlay(force) {
+  const { all, photos } = await startSummary();
+  const any = all.length || S.started || GIS || (PTS && PTS.points.length);
+  if (!any && !force) return false;
+  const cur = S.started && S.struct ? `<b>${esc(safeStruct())}</b> open${Object.keys(S.photos || {}).length ? ` · ${Object.keys(S.photos).length} photo(s)` : ""}` : "No structure open";
+  $("startSum").innerHTML = `${cur}<br>${all.length} structure${all.length === 1 ? "" : "s"} saved on this phone · ${photos} photo${photos === 1 ? "" : "s"}` +
+    (GIS ? `<br>Design XML: ${esc((GIS.files || []).join(", "))}` : "") +
+    (PTS && PTS.points.length ? `<br>Field points: ${esc(PTS.file)} · ${PTS.points.length} pts · ${PTS.links.length} connections` : "");
+  $("rsSesN").textContent = `${all.length} structure${all.length === 1 ? "" : "s"}, ${photos} photo${photos === 1 ? "" : "s"}`;
+  $("rsXmlN").textContent = GIS ? (GIS.files || []).join(", ") : "none loaded";
+  $("rsPtsN").textContent = PTS && PTS.points.length ? `${PTS.points.length} points, ${PTS.links.length} connections` : "none loaded";
+  $("startMain").style.display = ""; $("startReset").style.display = "none";
+  $("startOverlay").classList.add("open");
+  return true;
+}
+async function startChoice(c) {
+  if (c === "reset") { $("startMain").style.display = "none"; $("startReset").style.display = ""; return; }
+  if (c === "back") { $("startMain").style.display = ""; $("startReset").style.display = "none"; return; }
+  $("startOverlay").classList.remove("open");
+  if (c === "new") { await newStructure(true); return; }
+  if (!S.started) openSheet();
+  else if (Object.keys(S.photos).length) toast(`Restored ${safeStruct()} · ${Object.keys(S.photos).length} photo(s)`);
+}
+async function doReset() {
+  const ses = $("rsSes").checked, xml = $("rsXml").checked, pts = $("rsPts").checked, prefs = $("rsPrefs").checked;
+  if (!ses && !xml && !pts && !prefs) { alert("Nothing ticked."); return; }
+  const what = [ses && "all structures and photos", xml && "the design XML", pts && "the field points and connections", prefs && "your settings"].filter(Boolean).join(", ");
+  if (!confirm(`Wipe ${what} from this phone?\n\nThis can't be undone.`)) return;
+  try {
+    if (ses) {
+      await idb("readwrite", st => st.clear(), "photos");
+      await idb("readwrite", st => st.clear(), "sessions");
+      localStorage.removeItem(LS_KEY);
+    }
+    if (xml) await gisDB.del().catch(() => {});
+    if (pts) {
+      await ptsDB.del().catch(() => {});
+      if (!ses) {   // keep the structures, but drop their link to the removed points
+        for (const x of await sesAll().catch(() => [])) if (x.pt) { delete x.pt; x.pipes.forEach(p => { delete p.link; }); await sesPut(x.id, x); }
+        const cur = loadSession(); if (cur && cur.pt) { delete cur.pt; cur.pipes.forEach(p => { delete p.link; }); localStorage.setItem(LS_KEY, JSON.stringify(cur)); }
+      }
+    }
+    if (prefs) localStorage.removeItem(LS_PREFS);
+  } catch (e) { alert("Reset failed: " + e.message); return; }
+  location.reload();
+}
+
 /* ═══════════════ INIT ═══════════════ */
 (async function init() {
   $("verBadge").innerHTML = `<span class="ver-emoji">${versionEmoji()}</span>v${APP_VERSION}`;
@@ -5078,8 +5161,8 @@ function requestCompassPermission() {
   await rebuildThumbs();
   await saveSessionNow();
   updateUI(false);
-  if (!S.started) openSheet();
-  else if (Object.keys(S.photos).length) toast(`Restored ${safeStruct()} · ${Object.keys(S.photos).length} photo(s)`);
+  // reload / reopen: ask continue · new structure · reset (only when something is saved)
+  if (!(await showStartOverlay(false))) openSheet();
 })();
 </script>
 </body>
