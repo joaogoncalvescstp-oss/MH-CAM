@@ -707,6 +707,19 @@ input[type=file] { display: none; }
       <div class="derived" style="margin-top:6px">Excel = data, with live formulas (Inv El = Rim − Depth, Δ = as-built − design). PDF = cover page (project, date, crew, structure index) + one big labeled photo per structure as a visual reference for reviewing the Excel. Lines and text are vector, baked in; only the photo is compressed.</div>
     </div>
 
+    <div class="card" style="animation:none" id="fvCard">
+      <div class="card-title">Civil 3D — field-verified export</div>
+      <div class="derived" style="margin-bottom:8px">One file for the <b>MHNET</b> LISP, which builds the pipe network in Civil 3D. It uses only what you measured: rim, inverts, size, material and flow. The design and GIS are only used to tell which pipe goes where.</div>
+      <div class="btn-row" style="margin:4px 0 6px;gap:6px">
+        <button class="mini-btn" style="height:44px;flex:1" onclick="fvSelect(true)">All</button>
+        <button class="mini-btn" style="height:44px;flex:1" onclick="fvSelect(false)">None</button>
+        <button class="mini-btn" style="height:44px;flex:1" onclick="renderFV()">↻ Check again</button>
+      </div>
+      <div id="fvSum" class="derived" style="margin-bottom:6px"></div>
+      <div id="fvList" style="max-height:380px;overflow:auto"><div class="derived">Loading…</div></div>
+      <button class="big-btn gold" style="margin-top:12px" onclick="exportFV()">🛠 Export for Civil 3D (.csv)</button>
+    </div>
+
     <div class="card" style="animation:none">
       <div class="card-title">Restore</div>
       <button class="big-btn" style="margin-bottom:10px;padding:10px 0;background:rgba(255,255,255,0.08);color:#ff8a80;border:1px solid rgba(255,138,128,0.4)" onclick="showStartOverlay(true).then(()=>startChoice('reset'))">🧹 Reset app…</button>
@@ -809,8 +822,8 @@ const DECLINATION = -5.35;
 /* ── VERSION BADGE ─────────────────────────────────────────────────────────
    Bump APP_VERSION on every push. Each version shows its own sci-fi emoji,
    so a glance at the top-right corner tells you the new build is live.     */
-const APP_VERSION = "4.0";
-const APP_BUILD   = "2026-12-21 21:20";
+const APP_VERSION = "4.1";
+const APP_BUILD   = "2026-12-22 06:20";
 const VERSION_EMOJI = ["🚀","🛸","👽","🤖","🪐","👾","🛰️","☄️","🌌","🔭","🧑‍🚀","🌠"];
 function versionEmoji() {
   const [maj, min] = APP_VERSION.split(".").map(Number);
@@ -1562,7 +1575,7 @@ function openSheet() {
   renderMode();
   renderTable();
   renderRestore();
-  renderReportCard();
+  renderReportCard(); renderFV().catch(console.warn);
   renderRecStatus(); renderPtsStatus();
   $("sheet").classList.add("open");
   $("sheet").scrollTop = 0;
@@ -5337,6 +5350,166 @@ function requestCompassPermission() {
       .then(s => s === "granted" ? startCompass() : ($("compassReadout").textContent = "Permission denied"))
       .catch(() => { $("compassReadout").textContent = "Permission error"; });
   } else startCompass();
+}
+
+/* ═══════════════ CIVIL 3D — FIELD-VERIFIED EXPORT ═══════════════
+   One CSV for the MHNET LISP. Row types:
+     H,MHFIELD,1,job,date,crew,datum,app version
+     S,number,N,E,rim,sump,network,kind,status,issues,position,date,crew,notes
+     P,name,from,to,size_in,material,inv_from,inv_to,status,issues,notes
+   status OK = every value was measured in the field at both ends.
+   CHECK = something is missing or the two ends disagree (see issues).
+   Design / GIS values are never written as field values; the record is only
+   used to know which two pipe ends belong together.                         */
+const FV_SAN = ["SNMH", "SNCO"], FV_STO = ["STMH", "SCBMH", "STCB", "STBH", "SGRT", "SI", "SFES", "STCO"], FV_CB = ["SCBMH", "STCB", "STBH", "SGRT", "SI"];
+const fvKey = t => String(t || "").toUpperCase().replace(/[^A-Z0-9]+/g, "");
+const fvTxt = t => String(t == null ? "" : t).replace(/[",\r\n]+/g, " ").replace(/[^\x20-\x7E]/g, "").replace(/\s+/g, " ").trim();
+
+/* one saved structure → plain field record (runs with S = that structure) */
+function fvStruct(sess) {
+  const keep = S; S = sess;
+  try {
+    const st = linkedRecord(), pairs = st ? pairPipes() : [], issues = [], near = 10;
+    let pos = null, src = "";
+    const shot = q => ({ n: q.n, e: q.e, z: q.z, d: q.d || "" });
+    if (S.pt) { pos = shot(S.pt); src = `rim shot ${S.pt.p}`; }
+    else if (PTS) {
+      const q = PTS.points.find(x => fvKey(x.p) === fvKey(S.struct));
+      if (q) { pos = shot(q); src = `rim shot ${q.p}`; }
+      else if (st) {
+        const c = PTS.points.map(x => ({ x, d: Math.hypot(x.n - st.n, x.e - st.e) })).filter(x => x.d <= near).sort((a, b) => a.d - b.d);
+        if (c.length) { pos = shot(c[0].x); src = `rim shot ${c[0].x.p}`; if (c.length > 1) issues.push(`${c.length} rim shots within ${near} ft; used ${c[0].x.p}`); }
+      }
+    }
+    if (!pos && st) {
+      pos = { n: st.n, e: st.e, z: null, d: "" };
+      if (isRimFile(st.file) && /surveyed rim/i.test(st.desc || "")) { src = "surveyed rim XML"; pos.z = st.rim; pos.d = st.desc; }
+      else { src = isSewerFile(st.file) ? "GIS" : "design"; issues.push(`position is from the ${src} not surveyed`); }
+    }
+    if (!pos) issues.push("no coordinates");
+    let rim = S.rim;
+    if (rim == null && pos && pos.z != null) rim = r2(pos.z);
+    else if (rim != null && pos && pos.z != null && Math.abs(rim - pos.z) > 0.1) issues.push(`rim typed ${f2(rim)} but shot ${f2(pos.z)}`);
+    if (rim == null) issues.push("no rim");
+    const elev = o => o.elev != null ? o.elev : o.depth != null && rim != null ? r2(rim - o.depth) : null;
+    const code = fvKey(((pos && pos.d) || "").split(/[\s,]/)[0]), rn = st ? String(st.net || "").toUpperCase() : "";
+    const net = FV_SAN.includes(code) ? "SAN" : FV_STO.includes(code) ? "STORM" : /SAN/.test(rn) && /ST(O)?RM/.test(rn) ? "" : /SAN/.test(rn) ? "SAN" : /ST(O)?RM/.test(rn) ? "STORM" : "";
+    const kind = FV_CB.includes(code) || (!code && st && /\bCB\b|catch/i.test(`${st.name} ${st.desc}`)) ? "CB" : "MH";
+    const rec = { id: S.id, num: fvTxt(safeStruct()), key: fvKey(S.struct), rim, sump: elev(S.bottom), pos, src, net, kind, issues,
+      date: S.date, crew: fvTxt(S.crew), notes: fvTxt(S.notes), updated: S.updated || 0, alias: st ? fvKey(st.base || st.name) : "", ends: [] };
+    S.pipes.forEach((p, i) => {
+      if (p.dir == null && !p.size && !p.mat && p.src == null && !p.otherEnd && !p.link) return;       // empty card
+      const r = pairs[i] && pairs[i].r;
+      rec.ends.push({ s: rec, i, link: p.link || "", rec: r ? r.name : "", other: String((p.otherEnd || "").trim() || (r && r.other) || ""),
+        size: num(p.size) || null, mat: p.mat && p.mat !== "UNK" ? p.mat : "", inv: elev(p), flow: p.flow || "", note: fvTxt(p.note) });
+    });
+    if (rec.sump != null && rec.ends.some(e => e.inv != null && e.inv < rec.sump - 0.05)) issues.push("sump is above a pipe invert");
+    if (rec.ends.some(e => e.inv != null && rim != null && e.inv >= rim)) issues.push("a pipe invert is above the rim");
+    return rec;
+  } finally { S = keep; }
+}
+/* put the two field ends of each pipe together */
+function fvPipes(recs) {
+  const by = new Map(); recs.forEach(r => { by.set(r.key, r); }); recs.forEach(r => { if (r.alias && !by.has(r.alias)) by.set(r.alias, r); });
+  const left = new Set(recs.flatMap(r => r.ends)), out = [];
+  const join = (a, b, why) => { left.delete(a); left.delete(b); out.push(fvJoin(a, b, why)); };
+  for (const f of ["link", "rec"]) {
+    const g = new Map(); for (const e of left) if (e[f]) g.set(e[f], (g.get(e[f]) || []).concat(e));
+    g.forEach(v => { if (v.length === 2 && v[0].s !== v[1].s) join(v[0], v[1]); });
+  }
+  for (const a of [...left]) {                                        // by FROM / TO number
+    if (!left.has(a)) continue;
+    const T = by.get(fvKey(a.other)); if (!T || T === a.s) continue;
+    const mine = [...left].filter(e => e.s === a.s && by.get(fvKey(e.other)) === T), theirs = [...left].filter(e => e.s === T && by.get(fvKey(e.other)) === a.s);
+    if (!theirs.length) continue;
+    const same = theirs.filter(e => e.size && e.size === a.size), b = same[0] || theirs[0];
+    const sure = (mine.length === 1 && theirs.length === 1) || (same.length === 1 && mine.filter(e => e.size === a.size).length === 1);
+    join(a, b, sure ? "" : "more than one pipe between these structures; check which ends go together");
+  }
+  for (const a of left) { const T = by.get(fvKey(a.other)); out.push(fvJoin(a, null, T && T !== a.s ? `not logged at ${T.num}` : "", T && T !== a.s ? T : null)); }
+  return out;
+}
+function fvJoin(a, b, why, T) {
+  const issues = why ? [why] : []; let from = a, to = b;
+  if (b) {
+    const fa = a.flow, fb = b.flow;
+    if (fa && fb && fa === fb) issues.push(`flow is ${fa} at both ends`);
+    else if (fa === "IN" || fb === "OUT") { from = b; to = a; }
+    else if (!fa && !fb) {
+      if (a.inv != null && b.inv != null && a.inv !== b.inv) { if (a.inv < b.inv) { from = b; to = a; } }
+      else issues.push("flow not set");
+    }
+    if (a.size && b.size && a.size !== b.size) issues.push(`size differs: ${from.size} at ${from.s.num} and ${to.size} at ${to.s.num}`);
+    if (a.mat && b.mat && a.mat !== b.mat) issues.push(`material differs: ${from.mat} at ${from.s.num} and ${to.mat} at ${to.s.num}`);
+    for (const e of [from, to]) if (e.inv == null) issues.push(`no invert at ${e.s.num}`);
+    if (from.inv != null && to.inv != null && from.inv < to.inv) issues.push(`runs uphill ${(to.inv - from.inv).toFixed(2)} ft`);
+  } else {
+    if (!why) issues.push("other end not captured");
+    if (a.inv == null) issues.push(`no invert at ${a.s.num}`);
+  }
+  const size = from.size || (to && to.size) || null, mat = from.mat || (to && to.mat) || "";
+  if (!size) issues.push("no size"); if (!mat) issues.push("no material");
+  const far = T ? T.num : fvTxt(a.other) || "TBD", rev = !b && a.flow === "IN";
+  return { a: from.s, b: to ? to.s : null, both: !!b, from: b ? from.s.num : rev ? far : a.s.num, to: b ? to.s.num : rev ? a.s.num : far, size, mat,
+    i1: b ? from.inv : rev ? null : a.inv, i2: b ? to.inv : rev ? a.inv : null, issues, note: [from.note, to && to.note].filter(Boolean).join("; ") };
+}
+async function fvAll() {
+  if (S.started && $("sheet").classList.contains("open")) readSheet();
+  await saveSessionNow();
+  const all = (await sesAll().catch(() => [])).filter(x => x.struct && x.id !== S.id); if (S.struct) all.push(S);
+  return all.sort((a, b) => natCmp(a.struct, b.struct));
+}
+function fvBuild(sessions) {
+  const recs = sessions.map(fvStruct), seen = new Map();
+  recs.forEach(r => { const o = seen.get(r.key); if (o) { (o.updated < r.updated ? r : o).issues.push("this number was captured twice; newest used"); if (o.updated >= r.updated) { r.drop = true; return; } o.drop = true; } seen.set(r.key, r); });
+  const use = recs.filter(r => !r.drop), pipes = fvPipes(use);
+  // structures that are piped together share one Civil 3D network
+  const root = new Map(use.map(r => [r, r])), find = r => root.get(r) === r ? r : find(root.get(r));
+  pipes.forEach(p => { if (p.b) root.set(find(p.a), find(p.b)); });
+  const T = new Map(); use.forEach(r => { const k = find(r); if (!T.has(k)) T.set(k, new Set()); if (r.net) T.get(k).add(r.net); });
+  use.forEach(r => { const t = T.get(find(r)); r.group = t.size === 1 ? [...t][0] : t.size ? "MIXED" : "SEWER"; });
+  const z = use.map(r => r.rim).filter(v => v != null), hi = z.filter(v => v > 550).length;
+  return { recs: use, pipes, datum: !z.length ? "" : hi === z.length ? "NAVD88" : hi ? "MIXED" : "CITY" };
+}
+let FV_OFF = new Set();
+async function renderFV() {
+  const box = $("fvList"); if (!box) return;
+  const all = await fvAll();
+  if (!all.length) { box.innerHTML = `<div class="derived">No structures yet.</div>`; $("fvSum").textContent = ""; return; }
+  const F = fvBuild(all.filter(x => !FV_OFF.has(x.id))), by = new Map(F.recs.map(r => [r.id, r]));
+  const okP = F.pipes.filter(p => !p.issues.length).length, okS = F.recs.filter(r => !r.issues.length).length;
+  $("fvSum").innerHTML = `<b style="color:var(--gold)">${okS} of ${F.recs.length}</b> structures and <b style="color:var(--gold)">${okP} of ${F.pipes.length}</b> pipes are field verified.` +
+    (F.datum === "MIXED" ? `<div class="warnmsg" style="font-size:14px;margin-top:6px">⚠ Some rims look like city datum and some like NAVD88. Fix the rims before you export.</div>` : "");
+  box.innerHTML = all.map(x => {
+    const r = by.get(x.id), P = r ? F.pipes.filter(p => p.a === r || p.b === r) : [];
+    const bad = r ? r.issues.map(esc).concat(P.filter(p => p.issues.length).map(p => `Pipe ${esc(p.from)} → ${esc(p.to)}: ${esc(p.issues.join(", "))}`)) : [];
+    return `<label class="rep-row" style="align-items:flex-start"><input type="checkbox" data-id="${esc(x.id)}" onchange="fvTick(this)"${FV_OFF.has(x.id) ? "" : " checked"}>
+      <span style="flex:1"><b class="mono">${esc(x.struct)}</b> <span class="derived">${!r ? (FV_OFF.has(x.id) ? "left out" : "older copy, not used") : bad.length ? "" : `✓ verified · ${P.length} pipe${P.length === 1 ? "" : "s"}`}</span>
+      ${bad.map(t => `<div class="derived" style="color:#ffb340">⚠ ${t}</div>`).join("")}</span></label>`;
+  }).join("");
+}
+function fvTick(el) { el.checked ? FV_OFF.delete(el.dataset.id) : FV_OFF.add(el.dataset.id); renderFV(); }
+async function fvSelect(on) { FV_OFF = new Set(on ? [] : (await fvAll()).map(x => x.id)); renderFV(); }
+function fvCSV(F, job) {
+  const f3 = v => v == null ? "" : v.toFixed(3), st = x => x.issues.length ? "CHECK" : "OK", is = x => fvTxt(x.issues.join("; ")), used = new Map();
+  const rows = [["H", "MHFIELD", "1", fvTxt(job), todayStr(), fvTxt(S.crew), F.datum, APP_VERSION],
+    ["#", "S rows: number", "N", "E", "rim", "sump", "network", "kind", "status", "issues", "position", "date", "crew", "notes"],
+    ["#", "P rows: name", "from", "to", "size in", "material", "invert from", "invert to", "status", "issues", "notes"]];
+  F.recs.forEach(r => rows.push(["S", r.num, r.pos ? f3(r.pos.n) : "", r.pos ? f3(r.pos.e) : "", f2(r.rim), f2(r.sump), r.group, r.kind, st(r), is(r), fvTxt(r.src), r.date, r.crew, r.notes]));
+  F.pipes.forEach(p => { const b = `${p.from}-${p.to}`, k = (used.get(b) || 0) + 1; used.set(b, k);
+    rows.push(["P", k > 1 ? `${b} (${k})` : b, p.from, p.to, p.size || "", p.mat, f2(p.i1), f2(p.i2), st(p), is(p), p.note]); });
+  return rows.map(r => r.join(",")).join("\r\n") + "\r\n";
+}
+async function exportFV() {
+  const F = fvBuild((await fvAll()).filter(x => !FV_OFF.has(x.id)));
+  if (!F.recs.length) { alert("Tick at least one structure."); return; }
+  if (F.datum === "MIXED") { alert("⚠ Some rims look like city datum and some like NAVD88.\n\nFix the rims first, or the network would be about 694 ft wrong in places."); return; }
+  const bs = F.recs.filter(r => r.issues.length).length, bp = F.pipes.filter(p => p.issues.length).length;
+  if ((bs || bp) && !confirm(`${bs} structure(s) and ${bp} pipe(s) are not fully field verified.\n\nThey go in the file marked CHECK, and the LISP leaves them out unless you tell it to build them.\n\nExport now?`)) return;
+  const job = ($("repJob") && $("repJob").value.trim()) || repDefaultJob() || "Job";
+  const name = `MH_Field_${fvTxt(job).replace(/[^\w-]+/g, "_").replace(/^_+|_+$/g, "") || "Job"}_${todayStr()}.csv`;
+  download(new Blob([fvCSV(F, job)], { type: "text/csv" }), name);
+  toast(`Saved ${name}`);
 }
 
 /* ═══════════════ START-UP: continue / new / reset ═══════════════ */
