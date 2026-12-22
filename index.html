@@ -809,8 +809,8 @@ const DECLINATION = -5.35;
 /* ── VERSION BADGE ─────────────────────────────────────────────────────────
    Bump APP_VERSION on every push. Each version shows its own sci-fi emoji,
    so a glance at the top-right corner tells you the new build is live.     */
-const APP_VERSION = "3.9";
-const APP_BUILD   = "2026-12-21 20:50";
+const APP_VERSION = "4.0";
+const APP_BUILD   = "2026-12-21 21:20";
 const VERSION_EMOJI = ["🚀","🛸","👽","🤖","🪐","👾","🛰️","☄️","🌌","🔭","🧑‍🚀","🌠"];
 function versionEmoji() {
   const [maj, min] = APP_VERSION.split(".").map(Number);
@@ -3264,6 +3264,106 @@ function keptDesign() {
   if (sameProjection(makeMnDOTLCC(GIS.proj || RAMSEY_PARAMS), RAMSEY) >= 0.01) throw new Error("The design XML that is loaded is not in Ramsey County coordinates, so the sewer area can't go with it. Remove the records first.");
   return { files, structs: GIS.structs.filter(s => files.includes(s.file)), pipes: GIS.pipes.filter(q => files.includes(q.file)) };
 }
+/* ── raw city shapefile ZIP (sewers_jh.zip) → the same 20 area files MH GIS makes ──
+   Pipes only: a point is made at every pipe end, with a placeholder GIS-XXXXX
+   name worked out from its coordinates (same names as MH GIS).               */
+function md5Hex(str) {                                                     // short ASCII only (≤ 55 characters)
+  const K = md5Hex.K || (md5Hex.K = Array.from({ length: 64 }, (_, i) => Math.floor(Math.abs(Math.sin(i + 1)) * 4294967296) | 0));
+  const R = [7, 12, 17, 22, 5, 9, 14, 20, 4, 11, 16, 23, 6, 10, 15, 21], w = new Int32Array(16);
+  for (let i = 0; i < str.length; i++) w[i >> 2] |= str.charCodeAt(i) << (i % 4 * 8);
+  w[str.length >> 2] |= 0x80 << (str.length % 4 * 8); w[14] = str.length * 8;
+  let a = 0x67452301, b = 0xefcdab89 | 0, c = 0x98badcfe | 0, d = 0x10325476;
+  const h = [a, b, c, d];
+  for (let i = 0; i < 64; i++) {
+    const q = i >> 4;
+    let f = q === 0 ? (b & c) | (~b & d) : q === 1 ? (d & b) | (~d & c) : q === 2 ? b ^ c ^ d : c ^ (b | ~d);
+    f = (f + a + K[i] + w[[i, 5 * i + 1, 3 * i + 5, 7 * i][q] % 16]) | 0;
+    a = d; d = c; c = b; const r = R[q * 4 + i % 4]; b = (b + ((f << r) | (f >>> (32 - r)))) | 0;
+  }
+  return [a, b, c, d].map((v, i) => { v = (v + h[i]) >>> 0; let o = ""; for (let j = 0; j < 4; j++) o += ((v >>> (j * 8)) & 255).toString(16).padStart(2, "0"); return o; }).join("");
+}
+const SEWER_COLS = ["MIGRATIONI", "TYPE", "GROUP", "UPELEV", "DOWNELEV", "PIPEHEIGHT", "PIPEWIDTH", "MATERIAL", "LINERTYPE", "LINEDYEAR"];
+function readSewerShapefile(shp, dbf, label) {
+  const view = u => new DataView(u.buffer, u.byteOffset, u.byteLength), D = view(dbf), G = view(shp), dec = new TextDecoder("utf-8");
+  const nRec = D.getUint32(4, true), head = D.getUint16(8, true), recLen = D.getUint16(10, true), cols = {};
+  for (let o = 32, at = 1; o + 32 <= head && dbf[o] !== 13; o += 32) {
+    const nm = dec.decode(dbf.subarray(o, o + 11)).split("\0")[0].trim().toUpperCase();
+    cols[nm] = [at, dbf[o + 16]]; at += dbf[o + 16];
+  }
+  const missing = SEWER_COLS.filter(c => !cols[c]);
+  if (missing.length) throw new Error(`${label} is not the city sewer pipe shapefile.\n\nMissing columns: ${missing.join(", ")}`);
+  const rows = [];
+  for (let o = 100, i = 0; o + 12 <= shp.length && i < nRec; i++) {
+    const len = G.getInt32(o + 4) * 2, c = o + 8, type = G.getInt32(c, true), r0 = head + i * recLen; o = c + len;
+    if (dbf[r0] === 42 || ![3, 13, 23].includes(type)) continue;           // deleted, or no line
+    const np = G.getInt32(c + 36, true), n = G.getInt32(c + 40, true), p0 = c + 44 + 4 * np; if (n < 2) continue;
+    const pt = k => [G.getFloat64(p0 + 16 * k, true), G.getFloat64(p0 + 16 * k + 8, true)];
+    const d = { a: pt(0), b: pt(n - 1), i };
+    for (const k of SEWER_COLS) d[k] = dec.decode(dbf.subarray(r0 + cols[k][0], r0 + cols[k][0] + cols[k][1])).replace(/\0/g, "").trim();
+    rows.push(d);
+  }
+  return rows;
+}
+async function sewerAreasFromShapefile(shp, dbf, label) {
+  const rows = readSewerShapefile(shp, dbf, label), pause = () => new Promise(r => setTimeout(r, 0));
+  const MAT = { BR: "BRICK", CAS: "CAST IRON" }, UNK = new Set(["", "XXX", "ZZZ"]);
+  const x = v => String(v).replace(/[&<>"]/g, c => `&#${c.charCodeAt(0)};`), num = v => { const n = Number(v); return v !== "" && Number.isFinite(n) ? n : 0; };
+  const cell = p => Math.round(p[0] * 10) * 1e8 + Math.round(p[1] * 10), f = v => String(Math.round(v * 1000) / 1000);
+  const elev = v => { const n = num(v); return n === 0 || n === -99 || n <= -120 || n >= 450 ? null : n; };   // 0 / -99 = not recorded; the rest is outside city datum
+  const N = new Map(), seen = new Set(), used = new Map(), pipes = [];
+  const node = p => {                                                     // pipe ends within 0.1 ft are one point
+    const c = cell(p); if (N.has(c)) return c;
+    for (const dx of [0, -1, 1]) for (const dy of [0, -1, 1]) { const t = c + dx * 1e8 + dy, q = N.get(t); if (q && Math.hypot(q.p[0] - p[0], q.p[1] - p[1]) <= 0.1) return t; }
+    N.set(c, { p, inv: [], pp: [] }); return c;
+  };
+  for (const d of rows) {
+    const h = Math.max(0, num(d.PIPEHEIGHT)), w = Math.max(0, num(d.PIPEWIDTH));
+    const key = [cell(d.a), cell(d.b), d.TYPE, h, w, d.MATERIAL, d.GROUP].join("|"); if (seen.has(key)) continue; seen.add(key);
+    const mid = num(d.MIGRATIONI), base = mid ? String(mid) : `X${d.i}`, k = (used.get(base) || 0) + 1; used.set(base, k);
+    const host = UNK.has(d.MATERIAL) ? "" : MAT[d.MATERIAL] || d.MATERIAL, size = h ? (w && w !== h ? `${f(w)}x${f(h)}"` : `${f(h)}"`) : "";
+    const lined = d.LINERTYPE === "CIP", yr = (/^(1[89]|20)\d\d/.exec(d.LINEDYEAR) || [""])[0], mat = lined ? "CIPP" : host;
+    const desc = `${size} ${lined ? `CIPP${yr ? " " + yr : ""}${host ? " in " + host : ""}` : host || "material not recorded"}`.trim();
+    const p = { name: k === 1 ? base : `${base}-${k}`, type: d.TYPE, group: d.GROUP, ab: d.GROUP === "ABANDONED", s: node(d.a), e: node(d.b) };
+    const ma = mat ? ` material="${x(mat)}"` : "";
+    p.tail = `desc="${x(desc)}">${!h ? "" : h === w || !w ? `<CircPipe diameter="${f(h)}"${ma}/>` : `<RectPipe height="${f(h)}" width="${f(w)}"${ma}/>`}</Pipe>`;
+    pipes.push(p);
+    for (const [c, z, dir] of [[p.s, elev(d.UPELEV), "out"], [p.e, elev(d.DOWNELEV), "in"]]) {
+      const q = N.get(c); q.pp.push(p); if (z != null) q.inv.push(`<Invert elev="${z.toFixed(2)}" flowDir="${dir}" refPipe="${x(p.name)}"/>`);
+    }
+  }
+  await pause();
+  const A = "BCDFGHJKLMNPQRSTVWXZ", M = 20 ** 5, taken = new Set();
+  const WORD = { ABAN: "Abandoned", SAN: "Sanitary", STORM: "Storm", "SAN+STORM": "Sanitary + storm" };
+  for (const c of [...N.keys()].sort((a, b) => a - b)) {
+    const q = N.get(c), hex = md5Hex(`${(Math.floor(c / 1e8) / 10).toFixed(1)},${(c % 1e8 / 10).toFixed(1)}`);
+    let h = 0; for (const ch of hex) h = (h * 16 + parseInt(ch, 16)) % M;
+    while (taken.has(h)) h = (h + 1) % M; taken.add(h);
+    let id = ""; for (let i = 0, n = h; i < 5; i++) { id += A[n % 20]; n = Math.floor(n / 20); }
+    const live = q.pp.filter(p => !p.ab), T = new Set(live.map(p => p.type)), g = new Set(live.map(p => p.group)), only = (S, v) => S.size === 1 && S.has(v);
+    const net = !live.length ? "ABAN" : only(T, "SANITARY") ? "SAN" : only(T, "STORM") ? "STORM" : "SAN+STORM";
+    q.name = `GIS-${id} (${net})`;
+    q.xml = `<Struct name="${q.name}" desc="${WORD[net]} GIS${only(g, "PRIVATE") ? " - private" : only(g, "OTHER GOVERNMENT") ? " - other government" : ""}"><Center>${q.p[1].toFixed(3)} ${q.p[0].toFixed(3)}</Center>${q.inv.join("")}</Struct>`;
+  }
+  const act = pipes.filter(p => !p.ab), zip = new JSZip(), areas = [], ne = c => { const p = N.get(c).p; return { e: p[0], n: p[1] }; };
+  for (const p of act) { p.S = ne(p.s); p.E = ne(p.e); }
+  for (const k of SEWER_AREAS) {
+    if (!act.some(p => inSewerArea(k, p.S, 0) || inSewerArea(k, p.E, 0))) continue;
+    const P = act.filter(p => inSewerArea(k, p.S, 500) || inSewerArea(k, p.E, 500)), keep = new Set(P.flatMap(p => [p.s, p.e]));
+    zip.file(`Sewer_${k}.xml`, `<?xml version="1.0" encoding="UTF-8"?>
+<LandXML xmlns="http://www.landxml.org/schema/LandXML-1.2" version="1.2">
+<Units><Imperial linearUnit="USSurveyFoot" diameterUnit="inch"/></Units>
+<CoordinateSystem name="NAD83 Ramsey County US ft" desc="Saint Paul sewer GIS - area ${k}"/>
+<PipeNetworks><PipeNetwork name="GIS" pipeNetType="storm"><Structs>
+${[...keep].map(c => N.get(c).xml).join("\n")}
+</Structs><Pipes>
+${P.map(p => `<Pipe name="${x(p.name)}" refStart="${N.get(p.s).name}" refEnd="${N.get(p.e).name}" ${p.tail}`).join("\n")}
+</Pipes></PipeNetwork></PipeNetworks></LandXML>`);
+    areas.push(k); await pause();
+  }
+  if (!areas.length) throw new Error(`${label}: no active pipes in the Saint Paul sewer area. The shapefile must be in Ramsey County US ft.`);
+  const blob = await zip.generateAsync({ type: "blob", mimeType: "application/zip", compression: "DEFLATE", compressionOptions: { level: 3 } });
+  return { blob, areas: areas.sort() };
+}
 /* XML and ZIP files picked together → plain XML files. A ZIP with several
    sewer areas is kept on the phone and its area is picked from the rim shots. */
 async function expandRecordFiles(files) {
@@ -3273,8 +3373,28 @@ async function expandRecordFiles(files) {
     if (typeof JSZip === "undefined") throw new Error("ZIP library did not load (no signal?). Try again with a connection.");
     const buf = await f.arrayBuffer();
     let zip; try { zip = await JSZip.loadAsync(buf); } catch (e) { throw new Error(`${f.name} is not a ZIP file the app can read.`); }
-    const xml = Object.values(zip.files).filter(e => !e.dir && /\.xml$/i.test(e.name) && !/^__MACOSX/.test(e.name)).map(e => ({ e, name: e.name.split("/").pop() }));
-    if (!xml.length) throw new Error(`No XML files inside ${f.name}.`);
+    const inside = Object.values(zip.files).filter(e => !e.dir && !/(^|\/)(__MACOSX\/|\._)/.test(e.name));
+    const shps = inside.filter(e => /\.shp$/i.test(e.name));
+    if (shps.length) {                                                     // raw GIS export: make the area files here, once
+      let made = null, why = null;
+      toast("City sewer shapefile found. Preparing areas, this takes a few seconds…"); await new Promise(r => setTimeout(r, 60));
+      for (const sh of shps) {
+        const dbf = inside.find(e => e.name.toLowerCase() === sh.name.toLowerCase().replace(/shp$/, "dbf"));
+        if (!dbf) { why = why || new Error(`${f.name} has ${sh.name} but not its .dbf file, so there is no pipe size or material. Zip all the shapefile parts together.`); continue; }
+        try { made = await sewerAreasFromShapefile(await sh.async("uint8array"), await dbf.async("uint8array"), sh.name.split("/").pop()); break; } catch (err) { why = why || err; }
+      }
+      if (!made) throw why;
+      AREAZIP = { name: f.name, blob: made.blob, areas: made.areas };
+      await areaDB.put(AREAZIP).catch(e => console.warn("area zip save:", e));
+      gotAreas = true;
+    }
+    // skip XML that is not LandXML, like the .shp.xml notes that GIS software adds
+    const xml = [];
+    for (const e of inside.filter(e => /\.xml$/i.test(e.name) && !/\.(shp|dbf|gdb|lyr)\.xml$/i.test(e.name))) {
+      const name = e.name.split("/").pop();
+      if (isSewerFile(name) || /<(\w+:)?LandXML[\s>]/.test((await e.async("string")).slice(0, 20000))) xml.push({ e, name });
+    }
+    if (!xml.length && !shps.length) throw new Error(`No LandXML or sewer shapefile inside ${f.name}.`);
     const area = xml.filter(x => /^Sewer_[A-E][1-4]\.xml$/i.test(x.name));
     if (area.length > 1) {
       AREAZIP = { name: f.name, blob: new Blob([buf], { type: "application/zip" }), areas: area.map(x => x.name.slice(6, 8).toUpperCase()).sort() };
@@ -3469,7 +3589,7 @@ $("xmlInput").addEventListener("change", async e => {
       renderRecStatus();
       toast(`Loaded ${GIS.structs.length} structures, ${GIS.pipes.length} pipes${GIS.swapped ? " (E N order fixed)" : ""}`);
     }
-    if (got.gotAreas || GIS.files.some(isSewerFile)) await pickSewerArea();
+    if (got.gotAreas || (GIS && GIS.files.some(isSewerFile))) await pickSewerArea();
   } catch (err) { alert(err.message); }
 });
 
