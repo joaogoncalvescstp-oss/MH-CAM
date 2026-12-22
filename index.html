@@ -644,10 +644,11 @@ input[type=file] { display: none; }
 
     <div class="card" style="animation:none">
       <div class="card-title">Design reference (LandXML)</div>
+      <div id="sewerWarn"></div>
       <div id="recStatus" class="derived">No records loaded.</div>
       <div id="recLink" style="margin-top:8px"></div>
       <div class="btn-row" style="margin-top:10px">
-        <button class="big-btn blue" style="padding:12px 0" onclick="$('xmlInput').click()">📄 Load XML</button>
+        <button class="big-btn blue" style="padding:12px 0" onclick="$('xmlInput').click()">📄 Load XML or ZIP</button>
         <button class="big-btn" style="padding:12px 0;background:rgba(255,255,255,0.12);color:white" onclick="linkNearest()">📍 Nearest by GPS</button>
       </div>
       <div class="btn-row" style="margin-top:8px">
@@ -660,7 +661,7 @@ input[type=file] { display: none; }
       <div class="card-title">Field points — existing structures (no numbers yet)</div>
       <div id="ptsStatus" class="derived">No field points loaded.</div>
       <div class="btn-row" style="margin-top:10px">
-        <button class="big-btn blue" style="padding:12px 0" onclick="$('ptsInput').click()">📍 Load points (CSV/TXT)</button>
+        <button class="big-btn blue" style="padding:12px 0" onclick="$('ptsInput').click()">📍 Load rim shots (CSV/TXT)</button>
         <button class="big-btn gold" style="padding:12px 0;flex:0 0 32%" onclick="openMap()">🗺 Map</button>
       </div>
       <div class="derived" style="margin-top:8px">Comma-delimited <b>P,N,E,Z,D</b> (point, northing, easting, elevation, description), Ramsey County US ft. Each point becomes a structure named by its point number (rename it any time). On the map: tap a point to log its inverts · 🔗 Connect upstream → downstream to add the pipe at both structures · tap a line to ⇄ flip flow or remove. <a href="#" onclick="clearPoints();return false" style="color:#ff8a80">Remove points</a></div>
@@ -767,7 +768,7 @@ input[type=file] { display: none; }
 <input type="file" id="fileInput" accept="image/*" capture="environment">
 <input type="file" id="uploadInput" accept="image/*,.jpg,.jpeg,.png,.heic,.heif,.webp" multiple>
 <input type="file" id="restoreInput" accept=".zip,application/zip">
-<input type="file" id="xmlInput" accept=".xml,text/xml,application/xml" multiple>
+<input type="file" id="xmlInput" accept=".xml,.zip,text/xml,application/xml,application/zip,application/x-zip-compressed" multiple>
 <div id="startOverlay" role="dialog" aria-modal="true" aria-labelledby="startTitle">
   <div class="start-card">
     <div id="startMain">
@@ -789,7 +790,7 @@ input[type=file] { display: none; }
     </div>
   </div>
 </div>
-<input type="file" id="ptsInput" accept=".csv,.txt,text/csv,text/plain">
+<input type="file" id="ptsInput" accept=".csv,.txt,text/csv,text/plain,text/comma-separated-values,application/vnd.ms-excel">
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
 <script>
@@ -808,8 +809,8 @@ const DECLINATION = -5.35;
 /* ── VERSION BADGE ─────────────────────────────────────────────────────────
    Bump APP_VERSION on every push. Each version shows its own sci-fi emoji,
    so a glance at the top-right corner tells you the new build is live.     */
-const APP_VERSION = "3.8";
-const APP_BUILD   = "2026-12-20 20:25";
+const APP_VERSION = "3.9";
+const APP_BUILD   = "2026-12-21 20:50";
 const VERSION_EMOJI = ["🚀","🛸","👽","🤖","🪐","👾","🛰️","☄️","🌌","🔭","🧑‍🚀","🌠"];
 function versionEmoji() {
   const [maj, min] = APP_VERSION.split(".").map(Number);
@@ -3128,10 +3129,15 @@ function placeStructs(structs) {
   return { swapped, ok: Math.max(okNE, okEN), of: sample.length };
 }
 
-async function loadPipeXML(files) {
+async function loadPipeXML(files, keep) {
   const parsed = [];
   for (const f of files) parsed.push(parseLandXMLPipes(await f.text(), f.name));
-  const structs = parsed.flatMap(p => p.structs), pipes = parsed.flatMap(p => p.pipes);
+  let structs = parsed.flatMap(p => p.structs), pipes = parsed.flatMap(p => p.pipes);
+  // sewer area files overlap by 500 ft: keep each structure and pipe once
+  const seenS = new Set(), seenP = new Set();
+  const once = (seen, k) => !seen.has(k) && !!seen.add(k);
+  structs = structs.filter(s => !isSewerFile(s.file) || once(seenS, `${s.name}|${s.a}|${s.b}`));
+  pipes = pipes.filter(q => !isSewerFile(q.file) || once(seenP, `${q.name}|${q.start}|${q.end}`));
   if (!structs.length) throw new Error("No pipe network structures (<Struct>) found. Export the pipe network from Civil 3D as LandXML.");
   // Coordinate system: use the file's own MnDOT parameters, check them against Ramsey County
   const fileP = parsed.map(p => p.csParams).find(Boolean) || null;
@@ -3143,13 +3149,151 @@ async function loadPipeXML(files) {
   } else projNote = "No coordinate system parameters in the file — assumed Ramsey County (MnDOT), US ft";
   PROJ = makeMnDOTLCC(projParams);
   const place = placeStructs(structs);
+  if (keep) { structs = keep.structs.concat(structs); pipes = keep.pipes.concat(pipes); }
   const realStructs = structs.filter(s => !s.dummy);
   const rims = realStructs.map(s => s.rim).filter(v => v != null).sort((a, b) => a - b);
-  GIS = { files: files.map(f => f.name), structs, pipes, swapped: place.swapped, inCounty: place.ok, sampled: place.of,
+  GIS = { files: (keep ? keep.files : []).concat(files.map(f => f.name)), structs, pipes, swapped: place.swapped, inCounty: place.ok, sampled: place.of,
           proj: projParams, projNote, rimRange: rims.length ? [rims[0], rims[rims.length - 1]] : null,
           cs: [...new Set(parsed.map(p => p.csName).filter(Boolean))].join(" | "), unit: parsed[0].unit, loaded: new Date().toISOString() };
   await gisDB.put(GIS);
   return GIS;
+}
+
+/* ═══════════════ SEWER GIS ZIP — load only the area you need ═══════════════
+   The city sewer GIS is side-loaded, never hosted here. MH GIS saves it as a
+   ZIP of 20 area files (Sewer_A1.xml … Sewer_E4.xml). The ZIP is kept on this
+   phone; the rim shots (P,N,E,Z,D) decide which area(s) get loaded. Only the
+   grid below is in the app — no sewer data.                                 */
+const SEWER = { e0: 541300, n0: 133800, w: 12050, h: 10550, reach: 450 };   // Ramsey ft; files reach 500 ft past the line
+const SEWER_AREAS = [..."ABCDE"].flatMap(c => [1, 2, 3, 4].map(r => c + r));
+const isSewerFile = n => /^(Sewer_[A-E][1-4](_[A-E][1-4])*|StPaul_Sewer_GIS_(active|abandoned))\.xml$/i.test(n || "");
+const isRimFile = n => /_rims\.xml$/i.test(n || "");
+let AREAZIP = null;                                                        // { name, blob, areas, abandoned }
+const areaDB = {
+  put: v => idb("readwrite", st => st.put(v, "areazip"), "gis"),
+  get: () => idb("readonly", st => st.get("areazip"), "gis"),
+  del: () => idb("readwrite", st => st.delete("areazip"), "gis")
+};
+function inSewerArea(k, q, m) {
+  const x = SEWER.e0 + "ABCDE".indexOf(k[0]) * SEWER.w, y = SEWER.n0 + (4 - Number(k[1])) * SEWER.h;
+  return q.e >= x - m && q.e <= x + SEWER.w + m && q.n >= y - m && q.n <= y + SEWER.h + m;
+}
+/* fewest areas that cover every point */
+function areasForPoints(pts) {
+  let left = pts.filter(q => SEWER_AREAS.some(k => inSewerArea(k, q, SEWER.reach)));
+  const out = pts.length - left.length, areas = [];
+  while (left.length) {
+    let best = null, bs = -1;
+    for (const k of SEWER_AREAS) { const n = left.filter(q => inSewerArea(k, q, SEWER.reach)).length + left.filter(q => inSewerArea(k, q, 0)).length / 1e6; if (n > bs) { bs = n; best = k; } }
+    areas.push(best); left = left.filter(q => !inSewerArea(best, q, SEWER.reach));
+  }
+  return { areas: areas.sort(), out };
+}
+function loadedAreas() {
+  const a = new Set();
+  for (const f of GIS ? GIS.files : []) {
+    if (/_active\.xml$/i.test(f) && isSewerFile(f)) SEWER_AREAS.forEach(k => a.add(k));
+    else if (isSewerFile(f)) (f.toUpperCase().match(/[A-E][1-4](?=[_.])/g) || []).forEach(k => a.add(k));
+  }
+  return [...a].sort();
+}
+const rimShots = () => PTS && PTS.points.length ? PTS.points : null;
+function sewerState() {
+  const rims = rimShots(), have = loadedAreas(), rimXML = !!(GIS && GIS.files.some(isRimFile));
+  const need = rims ? areasForPoints(rims) : { areas: [], out: 0 };
+  const inAny = rims ? rims.filter(q => SEWER_AREAS.some(k => inSewerArea(k, q, SEWER.reach))) : [];
+  const miss = inAny.filter(q => !have.some(k => inSewerArea(k, q, SEWER.reach))).length;
+  let gps = null;
+  if (gpsCache) { const me = RAMSEY.toNE(gpsCache.lat, gpsCache.lon); gps = SEWER_AREAS.find(k => inSewerArea(k, me, 0)) || null; }
+  const z = rims ? rims.map(q => q.z).filter(v => v != null && v !== 0).sort((a, b) => a - b) : [];
+  return { rims, have, rimXML, need: need.areas, out: need.out, miss, gps, navd: z.length > 0 && z[z.length >> 1] > 550 };
+}
+function sewerWarnHTML() {
+  const st = sewerState(), L = [], btn = (t, f, c) => `<button class="mini-btn" style="min-height:44px;height:auto;padding:8px 14px;margin:6px 6px 0 0;background:${c || "rgba(10,132,255,0.85)"}" onclick="${f}">${t}</button>`;
+  const sewer = st.have.length > 0, warn = t => L.push(`<div class="warnmsg" style="font-size:15px;line-height:1.4">⚠ ${t}</div>`);
+  if (!sewer && !AREAZIP && !st.rims) return "";
+  const rimBtn = btn("📍 Load rim shots (CSV/TXT)", "$('ptsInput').click()");
+  const areaBtn = a => AREAZIP && a.every(k => AREAZIP.areas.includes(k)) ? btn(`⬇ Load area ${a.join(" + ")}`, `loadSewerAreas(${esc(JSON.stringify(a))})`, "rgba(52,199,89,0.85)") : btn("📄 Load sewer ZIP", "$('xmlInput').click()");
+  if (!st.rims) {
+    if (!st.rimXML) {
+      warn(sewer ? `<b>No rim shots loaded.</b> Area ${st.have.length === 20 ? "whole city" : st.have.join(" + ")} is loaded, but the app can't check it is the right one. Load your rim shots, CSV or TXT.`
+                 : `<b>Load your rim shots, CSV or TXT.</b> The app uses them to pick the sewer area you need.`);
+      L.push(rimBtn);
+      if (st.gps && !st.have.includes(st.gps)) L.push(`<div class="derived" style="margin-top:6px">Your GPS is in sewer area <b>${st.gps}</b>.</div>${AREAZIP ? areaBtn([st.gps]) : ""}`);
+    }
+  } else if (!st.need.length) warn(`<b>None of your ${st.rims.length} rim shots are in the sewer GIS area.</b> Check the file is Ramsey County US ft, P,N,E,Z,D.`);
+  else {
+    if (st.miss && !st.rimXML) {
+      if (sewer || AREAZIP) warn(sewer ? `<b>Wrong sewer area.</b> ${st.miss} of ${st.rims.length} rim shots are outside area ${st.have.join(" + ")}. You need area <b>${st.need.join(" + ")}</b>.` : `Your rim shots need sewer area <b>${st.need.join(" + ")}</b>. It is not loaded yet.`);
+      else L.push(`<div class="derived">Your rim shots are in sewer area <b>${st.need.join(" + ")}</b>. Load that sewer ZIP to see pipe size and material.</div>`);
+      L.push(areaBtn(st.need));
+    } else if (sewer) L.push(`<div class="derived">✓ Your rim shots are inside the loaded sewer area.</div>`);
+    if (st.out) warn(`${st.out} rim shot${st.out === 1 ? " is" : "s are"} outside the sewer GIS area.`);
+    if (sewer && st.navd && !st.rimXML) warn(`Your rims look like NAVD88 and the sewer GIS inverts look like city datum. They are about 694.1 ft apart, so don't subtract one from the other.`);
+  }
+  if (AREAZIP) L.push(`<details style="margin-top:8px"><summary class="derived" style="min-height:32px;cursor:pointer">Pick a sewer area yourself</summary>${AREAZIP.areas.map(k => btn(k, `loadSewerAreas(['${k}'])`, st.have.includes(k) ? "rgba(52,199,89,0.85)" : "rgba(255,255,255,0.15)")).join("")}
+    <div class="derived" style="margin-top:6px">${esc(AREAZIP.name)} is saved on this phone. <a href="#" onclick="removeAreaZip();return false" style="color:#ff8a80">Remove it</a></div></details>`);
+  return `<div style="margin-bottom:10px">${L.join("")}</div>`;
+}
+function renderSewerWarn() { const b = $("sewerWarn"); if (b) b.innerHTML = sewerWarnHTML(); }
+async function removeAreaZip() {
+  if (!confirm("Remove the sewer area ZIP from this phone?\n\nThe area that is loaded now stays loaded.")) return;
+  AREAZIP = null; await areaDB.del().catch(() => {}); renderSewerWarn();
+}
+/* put the area(s) on the map; a project design XML that is loaded stays loaded */
+async function loadSewerAreas(areas) {
+  if (!AREAZIP) return false;
+  try {
+    if (typeof JSZip === "undefined") throw new Error("ZIP library did not load (no signal?). Try again with a connection.");
+    toast(`Loading sewer area ${areas.join(" + ")}…`);
+    const zip = await JSZip.loadAsync(AREAZIP.blob), files = [];
+    for (const k of areas) {
+      const e = Object.values(zip.files).find(x => !x.dir && x.name.split("/").pop().toUpperCase() === `SEWER_${k}.XML`);
+      if (!e) throw new Error(`Area ${k} is not in ${AREAZIP.name}.`);
+      files.push({ name: `Sewer_${k}.xml`, text: () => e.async("string") });
+    }
+    await loadPipeXML(files, keptDesign());
+    autoLink(); save(); renderRecStatus();
+    toast(`Sewer area ${areas.join(" + ")} loaded`);
+    return true;
+  } catch (err) { alert(err.message); return false; }
+}
+function keptDesign() {
+  if (!GIS) return null;
+  const files = GIS.files.filter(f => !isSewerFile(f) && !isRimFile(f)); if (!files.length) return null;
+  if (sameProjection(makeMnDOTLCC(GIS.proj || RAMSEY_PARAMS), RAMSEY) >= 0.01) throw new Error("The design XML that is loaded is not in Ramsey County coordinates, so the sewer area can't go with it. Remove the records first.");
+  return { files, structs: GIS.structs.filter(s => files.includes(s.file)), pipes: GIS.pipes.filter(q => files.includes(q.file)) };
+}
+/* XML and ZIP files picked together → plain XML files. A ZIP with several
+   sewer areas is kept on the phone and its area is picked from the rim shots. */
+async function expandRecordFiles(files) {
+  const out = []; let gotAreas = false;
+  for (const f of files) {
+    if (!/\.zip$/i.test(f.name) && !/zip/i.test(f.type || "")) { out.push(f); continue; }
+    if (typeof JSZip === "undefined") throw new Error("ZIP library did not load (no signal?). Try again with a connection.");
+    const buf = await f.arrayBuffer();
+    let zip; try { zip = await JSZip.loadAsync(buf); } catch (e) { throw new Error(`${f.name} is not a ZIP file the app can read.`); }
+    const xml = Object.values(zip.files).filter(e => !e.dir && /\.xml$/i.test(e.name) && !/^__MACOSX/.test(e.name)).map(e => ({ e, name: e.name.split("/").pop() }));
+    if (!xml.length) throw new Error(`No XML files inside ${f.name}.`);
+    const area = xml.filter(x => /^Sewer_[A-E][1-4]\.xml$/i.test(x.name));
+    if (area.length > 1) {
+      AREAZIP = { name: f.name, blob: new Blob([buf], { type: "application/zip" }), areas: area.map(x => x.name.slice(6, 8).toUpperCase()).sort() };
+      await areaDB.put(AREAZIP).catch(e => console.warn("area zip save:", e));
+      gotAreas = true;
+      xml.filter(x => !isSewerFile(x.name)).forEach(x => out.push({ name: x.name, text: () => x.e.async("string") }));
+    } else xml.forEach(x => out.push({ name: x.name, text: () => x.e.async("string") }));
+  }
+  return { files: out, gotAreas };
+}
+/* after new rim shots or a new ZIP: load the needed area, or say what is missing */
+async function pickSewerArea() {
+  const st = sewerState();
+  if (AREAZIP && st.need.length && st.miss && !st.rimXML && st.need.every(k => AREAZIP.areas.includes(k))) return loadSewerAreas(st.need);
+  renderSewerWarn();
+  if (AREAZIP && !st.rims && !st.have.length) alert("Sewer ZIP saved on this phone.\n\n⚠ Now load your rim shots (CSV or TXT). The app uses them to load the area you need.");
+  else if (st.have.length && !st.rims && !st.rimXML) alert(`Sewer area ${st.have.length === 20 ? "whole city" : st.have.join(" + ")} loaded.\n\n⚠ No rim shots loaded. Load your rim shots (CSV or TXT) so the app can check it is the right area.`);
+  else if (st.have.length && st.miss && !st.rimXML) alert(`⚠ Wrong sewer area.\n\n${st.miss} of ${st.rims.length} rim shots are outside area ${st.have.join(" + ")}. Load area ${st.need.join(" + ")}.`);
+  return false;
 }
 
 /* ── matching a structure ── */
@@ -3249,6 +3393,7 @@ function shortPipe(n) {           // "PIPE -109 (SAN-PROP-N)" → "P-109"
 }
 function fmtBearing(b) { return b == null ? "?" : `${card16(b)} ${Math.round(b)}°`; }
 function renderRecStatus() {
+  renderSewerWarn();
   const box = $("recStatus"); if (!box) return;
   if (!GIS) { box.innerHTML = "No records loaded."; $("recLink").innerHTML = ""; return; }
   const real = GIS.structs.filter(s => !s.dummy), out = real.filter(s => !s.inCounty).length;
@@ -3308,6 +3453,7 @@ $("ptsInput").addEventListener("change", async e => {
     const r = await loadPointsFile(f);
     renderPtsStatus();
     toast(`Loaded ${r.n} points${r.dup.length ? ` · ${r.dup.length} duplicate number(s) skipped` : ""}${r.bad.length ? ` · ${r.bad.length} line(s) not read` : ""}`);
+    await pickSewerArea();
     if (r.inCounty < r.n) alert(`${r.n - r.inCounty} of ${r.n} points do not land in Ramsey County.\n\nExpected P,N,E,Z,D in Ramsey County US survey feet.`);
   } catch (err) { alert(err.message); }
 });
@@ -3316,10 +3462,14 @@ $("xmlInput").addEventListener("change", async e => {
   if (!files.length) return;
   try {
     toast("Reading pipe records…");
-    await loadPipeXML(files);
-    autoLink(); save();
-    renderRecStatus();
-    toast(`Loaded ${GIS.structs.length} structures, ${GIS.pipes.length} pipes${GIS.swapped ? " (E N order fixed)" : ""}`);
+    const got = await expandRecordFiles(files);
+    if (got.files.length) {
+      await loadPipeXML(got.files, got.files.every(f => isSewerFile(f.name)) ? keptDesign() : null);
+      autoLink(); save();
+      renderRecStatus();
+      toast(`Loaded ${GIS.structs.length} structures, ${GIS.pipes.length} pipes${GIS.swapped ? " (E N order fixed)" : ""}`);
+    }
+    if (got.gotAreas || GIS.files.some(isSewerFile)) await pickSewerArea();
   } catch (err) { alert(err.message); }
 });
 
@@ -3645,7 +3795,7 @@ function parsePointsText(txt) {
   const out = [], bad = [];
   txt.split(/\r?\n/).forEach((line, k) => {
     const raw = line.trim(); if (!raw || raw.startsWith("#")) return;
-    const f = raw.split(/\s*,\s*|\t/).map(x => x.replace(/^"|"$/g, "").trim());
+    const f = (/[,\t]/.test(raw) ? raw.split(/\s*,\s*|\t/) : raw.split(/\s+/)).map(x => x.replace(/^"|"$/g, "").trim());
     if (f.length < 3) { bad.push(k + 1); return; }
     const n = Number(f[1]), e = Number(f[2]), z = f[3] !== undefined && f[3] !== "" ? Number(f[3]) : null;
     if (!Number.isFinite(n) || !Number.isFinite(e)) { if (out.length || k > 0) bad.push(k + 1); return; }   // first-line header is fine
@@ -3680,7 +3830,7 @@ function renderPtsStatus() {
 async function clearPoints() {
   if (!PTS) return;
   if (!confirm(`Remove the ${PTS.points.length} field points and ${PTS.links.length} connections from the map?\n\nStructures you already started stay saved, with their pipes.`)) return;
-  PTS = null; await ptsDB.del().catch(() => {}); renderPtsStatus(); toast("Field points removed");
+  PTS = null; await ptsDB.del().catch(() => {}); renderPtsStatus(); renderSewerWarn(); toast("Field points removed");
 }
 
 /* ---- point ⇄ structure (session) ---- */
@@ -5109,7 +5259,7 @@ async function doReset() {
       await idb("readwrite", st => st.clear(), "sessions");
       localStorage.removeItem(LS_KEY);
     }
-    if (xml) await gisDB.del().catch(() => {});
+    if (xml) { await gisDB.del().catch(() => {}); await areaDB.del().catch(() => {}); }
     if (pts) {
       await ptsDB.del().catch(() => {});
       if (!ses) {   // keep the structures, but drop their link to the removed points
@@ -5156,6 +5306,7 @@ async function doReset() {
   await migrateOldPhotos().catch(err => console.warn("migrate:", err));
   try { GIS = (await gisDB.get()) || null; } catch (e) { GIS = null; }
   try { PTS = (await ptsDB.get()) || null; } catch (e) { PTS = null; }
+  try { AREAZIP = (await areaDB.get()) || null; } catch (e) { AREAZIP = null; }
   PROJ = GIS && GIS.proj ? makeMnDOTLCC(GIS.proj) : RAMSEY;
   shots = buildShots();
   await rebuildThumbs();
